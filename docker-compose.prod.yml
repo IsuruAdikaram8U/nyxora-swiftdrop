@@ -10,6 +10,9 @@
 #   POSTGRES_PASSWORD=<random password>
 # Optional, for S3 delivery-proof uploads (never committed):
 #   STORAGE_TYPE=s3, AWS_S3_BUCKET_NAME, AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+# Optional, for real Gmail SMTP emails & Text.lk SMS (never committed):
+#   SPRING_MAIL_HOST, SPRING_MAIL_PORT, SPRING_MAIL_USERNAME, SPRING_MAIL_PASSWORD, NOTIFICATION_FROM_EMAIL
+#   SMS_PROVIDER=textlk, TEXTLK_API_TOKEN, TEXTLK_SENDER_ID
 #
 # What this changes compared with local development:
 #   - Caddy is the only public entry point (ports 80/443).
@@ -82,6 +85,10 @@ services:
     mem_limit: 896m
 
   notification-webhook-service:
+    environment:
+      APP_NOTIFICATION_TRACKING_BASE_URL: ${PUBLIC_URL}/track/
+      SPRING_MAIL_SMTP_AUTH: ${SPRING_MAIL_SMTP_AUTH:-true}
+      SPRING_MAIL_SMTP_STARTTLS: ${SPRING_MAIL_SMTP_STARTTLS:-true}
     restart: unless-stopped
     ports: !reset []
     mem_limit: 768m

@@ -114,6 +114,19 @@ services:
     environment:
       <<: *db-env
       AUTH_SERVICE_URL: http://auth-service:8081
+      SPRING_MAIL_HOST: ${SPRING_MAIL_HOST:-localhost}
+      SPRING_MAIL_PORT: ${SPRING_MAIL_PORT:-1025}
+      SPRING_MAIL_USERNAME: ${SPRING_MAIL_USERNAME:-}
+      SPRING_MAIL_PASSWORD: ${SPRING_MAIL_PASSWORD:-}
+      SPRING_MAIL_SMTP_AUTH: ${SPRING_MAIL_SMTP_AUTH:-false}
+      SPRING_MAIL_SMTP_STARTTLS: ${SPRING_MAIL_SMTP_STARTTLS:-false}
+      NOTIFICATION_FROM_EMAIL: ${NOTIFICATION_FROM_EMAIL:-no-reply@swiftdrop.lk}
+      APP_NOTIFICATION_TRACKING_BASE_URL: ${APP_NOTIFICATION_TRACKING_BASE_URL:-http://localhost:3000/track/}
+      SMS_PROVIDER: ${SMS_PROVIDER:-mock}
+      NOTIFICATION_SMS_MOCK_ENABLED: ${NOTIFICATION_SMS_MOCK_ENABLED:-true}
+      TEXTLK_API_URL: ${TEXTLK_API_URL:-https://app.text.lk/api/v3/sms/send}
+      TEXTLK_API_TOKEN: ${TEXTLK_API_TOKEN:-}
+      TEXTLK_SENDER_ID: ${TEXTLK_SENDER_ID:-TextLKDemo}
     ports:
       - "8083:8083"
     depends_on: *depends-infra
