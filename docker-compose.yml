@@ -96,8 +96,12 @@ services:
     container_name: swiftdrop-parcel
     environment:
       <<: *db-env
-      STORAGE_TYPE: local
+      STORAGE_TYPE: ${STORAGE_TYPE:-local}
       PROOFS_DIR: /app/uploads/proofs
+      AWS_S3_BUCKET_NAME: ${AWS_S3_BUCKET_NAME:-swiftdrop-delivery-proofs}
+      AWS_REGION: ${AWS_REGION:-ap-southeast-2}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
     volumes:
       - swiftdrop-uploads:/app/uploads
     ports:
