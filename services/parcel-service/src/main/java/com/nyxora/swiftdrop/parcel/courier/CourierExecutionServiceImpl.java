@@ -219,6 +219,17 @@ public class CourierExecutionServiceImpl implements CourierExecutionService {
             List<ParcelStatusHistory> history = parcelStatusHistoryRepository.findByParcel_IdOrderByCreatedAtAsc(parcel.getId());
             ParcelStatusHistory latest = history.isEmpty() ? null : history.get(history.size() - 1);
 
+            String resolvedFailureReason = latest != null ? latest.getFailureReason() : null;
+            if (resolvedFailureReason == null && status == ParcelStatus.RETURNED_TO_SENDER) {
+                for (int i = history.size() - 1; i >= 0; i--) {
+                    ParcelStatusHistory entry = history.get(i);
+                    if (entry.getStatus() == ParcelStatus.FAILED && entry.getFailureReason() != null) {
+                        resolvedFailureReason = entry.getFailureReason();
+                        break;
+                    }
+                }
+            }
+
             CourierDeliveryHistoryItemDto item = CourierDeliveryHistoryItemDto.builder()
                     .parcelId(parcel.getId())
                     .trackingNumber(parcel.getTrackingNumber())
@@ -238,7 +249,7 @@ public class CourierExecutionServiceImpl implements CourierExecutionService {
                     .proofPhotoUrl(latest != null ? latest.getProofPhotoUrl() : null)
                     .signatureImageUrl(latest != null ? latest.getSignatureImageUrl() : null)
                     .deliveryNote(latest != null ? latest.getDeliveryNote() : null)
-                    .failureReason(latest != null ? latest.getFailureReason() : null)
+                    .failureReason(resolvedFailureReason)
                     .completedAt(latest != null && latest.getCreatedAt() != null ? latest.getCreatedAt() : parcel.getUpdatedAt())
                     .build();
 
@@ -267,6 +278,21 @@ public class CourierExecutionServiceImpl implements CourierExecutionService {
 
     private CourierParcelCardDto toCourierParcelCardDto(Parcel parcel) {
         int failureCount = (int) parcelStatusHistoryRepository.countByParcel_IdAndStatus(parcel.getId(), ParcelStatus.FAILED);
+        String lastFailureReason = null;
+        String lastFailureNote = null;
+        if (failureCount > 0) {
+            List<ParcelStatusHistory> history = parcelStatusHistoryRepository.findByParcel_IdOrderByCreatedAtAsc(parcel.getId());
+            if (history != null) {
+                for (int i = history.size() - 1; i >= 0; i--) {
+                    ParcelStatusHistory entry = history.get(i);
+                    if (entry.getStatus() == ParcelStatus.FAILED) {
+                        lastFailureReason = entry.getFailureReason();
+                        lastFailureNote = entry.getDeliveryNote();
+                        break;
+                    }
+                }
+            }
+        }
         String originZoneName = parcel.getOriginZone() != null ? parcel.getOriginZone().getZoneName() : null;
         String originHubLocation = parcel.getOriginZone() != null ? parcel.getOriginZone().getHubLocation() : null;
         String destinationZoneName = parcel.getDestinationZone() != null ? parcel.getDestinationZone().getZoneName() : null;
@@ -288,6 +314,8 @@ public class CourierExecutionServiceImpl implements CourierExecutionService {
                 .parcelSize(parcel.getParcelSize())
                 .estimatedFee(parcel.getEstimatedFee())
                 .failureCount(failureCount)
+                .lastFailureReason(lastFailureReason)
+                .lastFailureNote(lastFailureNote)
                 .createdAt(parcel.getCreatedAt())
                 .updatedAt(parcel.getUpdatedAt())
                 .build();
