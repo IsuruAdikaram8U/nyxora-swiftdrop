@@ -67,6 +67,11 @@ export default function Step3RateQuote({
               <p className="text-slate-500 mt-0.5">
                 To: {formData.recipientName} ({formData.recipientPhone})
               </p>
+              {formData.recipientEmail.trim() && (
+                <p className="text-slate-500 mt-0.5">
+                  {formData.recipientEmail.trim()}
+                </p>
+              )}
             </div>
 
             {/* Parcel Specs */}

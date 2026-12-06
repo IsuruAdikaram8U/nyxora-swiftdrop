@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -26,4 +27,15 @@ public interface ParcelStatusHistoryRepository extends JpaRepository<ParcelStatu
      * Used by the State Machine to enforce delivery retry limits (max 3 failed attempts).
      */
     long countByParcel_IdAndStatus(UUID parcelId, ParcelStatus status);
+
+    /**
+     * Returns the most recent history entry for a parcel in the given status.
+     * Used to read the delivery proof captured when the parcel was marked DELIVERED.
+     */
+    Optional<ParcelStatusHistory> findFirstByParcel_IdAndStatusOrderByCreatedAtDesc(UUID parcelId, ParcelStatus status);
+
+    /**
+     * Removes status history rows for a cancelled CREATED parcel before deleting the parcel record.
+     */
+    void deleteByParcel_Id(UUID parcelId);
 }

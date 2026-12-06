@@ -51,8 +51,10 @@ class ParcelHistoryServiceTest {
         merchantId = UUID.randomUUID();
         pageable = PageRequest.of(0, 10);
 
-        DeliveryZone origin = DeliveryZone.builder().id(1).zoneCode("WP-COL-01").zoneName("Colombo Central").build();
-        DeliveryZone dest = DeliveryZone.builder().id(2).zoneCode("CP-KAN-01").zoneName("Kandy Metro").build();
+        DeliveryZone origin = DeliveryZone.builder().id(1).zoneCode("WP-COL-01").zoneName("Colombo Central")
+                .hubLocation("No. 120, Baseline Road, Colombo 09").build();
+        DeliveryZone dest = DeliveryZone.builder().id(2).zoneCode("CP-KAN-01").zoneName("Kandy Metro")
+                .hubLocation("No. 32, William Gopallawa Mawatha, Kandy").build();
 
         mockParcel = Parcel.builder()
                 .id(UUID.randomUUID())
@@ -96,6 +98,9 @@ class ParcelHistoryServiceTest {
         assertThat(response.getContent().get(0).getTrackingNumber()).isEqualTo("SD-20261107-7K9P2X");
         assertThat(response.getContent().get(0).getOriginZoneName()).isEqualTo("Colombo Central");
         assertThat(response.getContent().get(0).getDestinationZoneName()).isEqualTo("Kandy Metro");
+        assertThat(response.getContent().get(0).getOriginHubLocation()).isEqualTo("No. 120, Baseline Road, Colombo 09");
+        assertThat(response.getContent().get(0).getDestinationHubLocation())
+                .isEqualTo("No. 32, William Gopallawa Mawatha, Kandy");
 
         verify(parcelRepository, times(1)).findBySenderUserId(customerUserId, pageable);
         verify(parcelRepository, never()).findBySenderUserIdAndCurrentStatus(any(), any(), any());
@@ -117,6 +122,36 @@ class ParcelHistoryServiceTest {
 
         verify(parcelRepository, times(1))
                 .findBySenderUserIdAndCurrentStatus(customerUserId, ParcelStatus.IN_TRANSIT, pageable);
+    }
+
+    @Test
+    @DisplayName("getCustomerOrders delegates trimmed search term to searchCustomerOrders query")
+    void getCustomerOrders_withSearch_queriesRepositoryWithTrimmedTerm() {
+        Page<Parcel> page = new PageImpl<>(List.of(mockParcel), pageable, 1);
+        when(parcelRepository.searchCustomerOrders(customerUserId, ParcelStatus.CREATED, "Kamal", pageable))
+                .thenReturn(page);
+
+        PagedOrderResponse<OrderSummaryDto> response =
+                historyService.getCustomerOrders(customerUserId, ParcelStatus.CREATED, "  Kamal  ", pageable);
+
+        assertThat(response.getContent()).hasSize(1);
+        verify(parcelRepository, times(1))
+                .searchCustomerOrders(customerUserId, ParcelStatus.CREATED, "Kamal", pageable);
+        verify(parcelRepository, never()).findBySenderUserId(any(), any());
+    }
+
+    @Test
+    @DisplayName("getCustomerOrders treats blank search as unset and falls back to findBySenderUserId")
+    void getCustomerOrders_withBlankSearch_ignoresSearch() {
+        Page<Parcel> page = new PageImpl<>(List.of(mockParcel), pageable, 1);
+        when(parcelRepository.findBySenderUserId(customerUserId, pageable)).thenReturn(page);
+
+        PagedOrderResponse<OrderSummaryDto> response =
+                historyService.getCustomerOrders(customerUserId, null, "   ", pageable);
+
+        assertThat(response.getContent()).hasSize(1);
+        verify(parcelRepository, times(1)).findBySenderUserId(customerUserId, pageable);
+        verify(parcelRepository, never()).searchCustomerOrders(any(), any(), any(), any());
     }
 
     @Test
