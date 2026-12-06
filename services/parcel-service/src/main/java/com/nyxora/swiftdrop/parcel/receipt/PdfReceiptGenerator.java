@@ -7,6 +7,7 @@ import com.google.zxing.client.j2se.MatrixToImageWriter;
 import com.google.zxing.common.BitMatrix;
 import com.google.zxing.oned.Code128Writer;
 import com.google.zxing.qrcode.QRCodeWriter;
+import com.lowagie.text.Anchor;
 import com.lowagie.text.Document;
 import com.lowagie.text.DocumentException;
 import com.lowagie.text.Element;
@@ -47,6 +48,8 @@ public class PdfReceiptGenerator {
             .ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);
 
     private static final ClassPathResource LOGO_RESOURCE = new ClassPathResource("assets/swiftdrop-logo.png");
+    private static final String PUBLIC_TRACK_BASE_URL = "https://swiftdrop-nyxora.duckdns.org/track/";
+    private static final String PUBLIC_TRACK_DISPLAY_PREFIX = "swiftdrop-nyxora.duckdns.org/track/";
 
     // Corporate Color Palette aligned with SwiftDrop brand identity
     private static final Color BRAND_NAVY = new Color(15, 23, 42); // Slate 900 (#0F172A)
@@ -419,13 +422,14 @@ public class PdfReceiptGenerator {
             throws DocumentException, IOException, WriterException {
         PdfPTable footerTable = new PdfPTable(3);
         footerTable.setWidthPercentage(100);
-        footerTable.setWidths(new float[] { 58, 2, 40 });
+        footerTable.setWidths(new float[] { 54, 2, 44 });
         footerTable.setSpacingBefore(2);
 
         Font headingFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 7.5f, BRAND_NAVY);
         Font bulletTitleFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 6.5f, BRAND_NAVY);
         Font bodyFont = FontFactory.getFont(FontFactory.HELVETICA, 6.5f, TEXT_MUTED);
         Font linkFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 6.5f, BRAND_BLUE);
+        Font trackUrlFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 5.8f, BRAND_BLUE);
 
         // Left Card: Terms & Conditions of Carriage
         PdfPCell termsCell = new PdfPCell();
@@ -458,7 +462,7 @@ public class PdfReceiptGenerator {
         // Right Card: Support & Live QR Tracking Verification
         PdfPTable supportInner = new PdfPTable(2);
         supportInner.setWidthPercentage(100);
-        supportInner.setWidths(new float[] { 73, 27 });
+        supportInner.setWidths(new float[] { 74, 26 });
 
         PdfPCell supportTextCell = new PdfPCell();
         supportTextCell.setBorder(Rectangle.NO_BORDER);
@@ -473,13 +477,17 @@ public class PdfReceiptGenerator {
         s1.add(new Phrase("+94 11 234 5678", linkFont));
         supportTextCell.addElement(s1);
 
+        String fullTrackingUrl = PUBLIC_TRACK_BASE_URL + trackingNumber;
+        Anchor trackAnchor = new Anchor(PUBLIC_TRACK_DISPLAY_PREFIX + trackingNumber, trackUrlFont);
+        trackAnchor.setReference(fullTrackingUrl);
+
         Paragraph s2 = new Paragraph();
         s2.add(new Phrase("Track Online:\n", bulletTitleFont));
-        s2.add(new Phrase("swiftdrop.lk/track/" + trackingNumber, linkFont));
+        s2.add(trackAnchor);
         supportTextCell.addElement(s2);
         supportInner.addCell(supportTextCell);
 
-        Image qrImage = createTrackingQrImage("https://swiftdrop.lk/track/" + trackingNumber);
+        Image qrImage = createTrackingQrImage(fullTrackingUrl);
         qrImage.scaleToFit(46, 46);
         PdfPCell qrCell = new PdfPCell(qrImage, false);
         qrCell.setBorder(Rectangle.NO_BORDER);

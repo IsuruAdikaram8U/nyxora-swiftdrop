@@ -14,6 +14,8 @@ import {
   Truck,
   Users,
   Layers,
+  Sliders,
+  BarChart3,
   X,
   Boxes,
   LogOut,
@@ -84,6 +86,8 @@ export default function Sidebar({ user, isOpen, onClose }: SidebarProps) {
       return [
         { name: 'Partner Approvals', href: '/admin/approvals', icon: Users },
         { name: 'Zones & Pricing Rules', href: '/admin/pricing', icon: Layers },
+        { name: 'Dispatch Board', href: '/admin/dispatch', icon: Sliders },
+        { name: 'Reports & Analytics', href: '/admin/analytics', icon: BarChart3 },
       ];
     }
 
@@ -157,7 +161,9 @@ export default function Sidebar({ user, isOpen, onClose }: SidebarProps) {
           </div>
           {navItems.map((item) => {
             const Icon = item.icon;
-            const isActive = pathname === item.href || pathname.startsWith(item.href + '/');
+            const isActive =
+              pathname === item.href ||
+              (pathname?.startsWith(item.href + '/') ?? false);
 
             return (
               <Link

@@ -369,11 +369,19 @@ function LoginForm() {
         </div>
 
         {/* Footer links */}
-        <div className="mt-6 text-center text-xs text-slate-500">
-          Need to verify tracking without logging in?{' '}
-          <Link href="/track" className="font-semibold text-blue-600 hover:text-blue-500 underline">
-            Track Parcel Publicly
-          </Link>
+        <div className="mt-6 space-y-2 text-center text-xs text-slate-500">
+          <div>
+            New to SwiftDrop?{' '}
+            <Link href="/register/merchant" className="font-semibold text-blue-600 hover:text-blue-500 underline">
+              Register your business
+            </Link>
+          </div>
+          <div>
+            Need to verify tracking without logging in?{' '}
+            <Link href="/track" className="font-semibold text-blue-600 hover:text-blue-500 underline">
+              Track Parcel Publicly
+            </Link>
+          </div>
         </div>
       </div>
     </div>
