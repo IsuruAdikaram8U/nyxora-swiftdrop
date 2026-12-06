@@ -179,7 +179,7 @@ export default function CourierRunsheetPage() {
       items: filterParcels(assignedAll),
       emptyTitle: 'No assigned pickups',
       emptyDesc: 'All assigned pickup requests have been collected or none assigned yet.',
-      activeClass: 'bg-white text-indigo-700 shadow-xs',
+      activeClass: 'bg-indigo-600 text-white shadow-sm',
       metricActiveClass: 'bg-indigo-50/80 border-indigo-200 shadow-xs',
       metricLabelClass: 'text-indigo-700',
       metricValueClass: 'text-indigo-900',
@@ -191,7 +191,7 @@ export default function CourierRunsheetPage() {
       items: filterParcels(pickedUpAll),
       emptyTitle: 'No picked up parcels',
       emptyDesc: 'Confirm pickups from the Assigned tab to move them here.',
-      activeClass: 'bg-white text-sky-700 shadow-xs',
+      activeClass: 'bg-sky-600 text-white shadow-sm',
       metricActiveClass: 'bg-sky-50/80 border-sky-200 shadow-xs',
       metricLabelClass: 'text-sky-700',
       metricValueClass: 'text-sky-900',
@@ -203,7 +203,7 @@ export default function CourierRunsheetPage() {
       items: filterParcels(inTransitAll),
       emptyTitle: 'No parcels in transit',
       emptyDesc: 'Parcels traveling between origin and destination hubs will appear here.',
-      activeClass: 'bg-white text-amber-700 shadow-xs',
+      activeClass: 'bg-amber-600 text-white shadow-sm',
       metricActiveClass: 'bg-amber-50/80 border-amber-200 shadow-xs',
       metricLabelClass: 'text-amber-700',
       metricValueClass: 'text-amber-900',
@@ -215,7 +215,7 @@ export default function CourierRunsheetPage() {
       items: filterParcels(outForDeliveryAll),
       emptyTitle: 'No parcels out for delivery',
       emptyDesc: 'Parcels dispatched for final doorstep delivery will appear here.',
-      activeClass: 'bg-white text-emerald-700 shadow-xs',
+      activeClass: 'bg-emerald-600 text-white shadow-sm',
       metricActiveClass: 'bg-emerald-50/80 border-emerald-200 shadow-xs',
       metricLabelClass: 'text-emerald-700',
       metricValueClass: 'text-emerald-900',
@@ -227,7 +227,7 @@ export default function CourierRunsheetPage() {
       items: filterParcels(failedAll),
       emptyTitle: 'No failed deliveries',
       emptyDesc: 'Any failed delivery attempts needing re-attempt or return will appear here.',
-      activeClass: 'bg-white text-rose-700 shadow-xs',
+      activeClass: 'bg-rose-600 text-white shadow-sm',
       metricActiveClass: 'bg-rose-50/80 border-rose-200 shadow-xs',
       metricLabelClass: 'text-rose-700',
       metricValueClass: 'text-rose-900',
@@ -332,9 +332,10 @@ export default function CourierRunsheetPage() {
         </div>
 
         {/* Stage Tab Navigation */}
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 bg-white/70 p-1 rounded-xl backdrop-blur-xs">
+        <div className="flex items-center gap-1.5 overflow-x-auto border border-slate-200 bg-slate-100/90 p-1.5 rounded-xl">
           {tabOrder.map((tabKey) => {
             const cfg = stageConfig[tabKey];
+            const isActive = activeTab === tabKey;
             const count =
               tabKey === 'ASSIGNED'
                 ? assignedAll.length
@@ -349,15 +350,21 @@ export default function CourierRunsheetPage() {
               <button
                 key={tabKey}
                 onClick={() => setActiveTab(tabKey)}
-                className={`flex-1 min-w-fit px-3 py-2.5 text-center font-semibold text-xs sm:text-sm rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
-                  activeTab === tabKey
+                className={`flex-1 min-w-fit px-3 py-2 text-center font-semibold text-xs sm:text-sm rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  isActive
                     ? cfg.activeClass
-                    : 'text-slate-500 hover:text-slate-900'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/80'
                 }`}
               >
                 {cfg.icon}
                 <span>{cfg.label}</span>
-                <span className="px-1.5 py-0.2 rounded-full text-[11px] bg-slate-100 text-slate-700">
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[11px] font-bold leading-none ${
+                    isActive
+                      ? 'bg-white/25 text-white'
+                      : 'bg-slate-200/80 text-slate-700'
+                  }`}
+                >
                   {count}
                 </span>
               </button>
