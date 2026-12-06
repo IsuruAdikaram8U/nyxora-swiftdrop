@@ -129,6 +129,36 @@ class BulkOrderServiceTest {
     }
 
     @Test
+    @DisplayName("processBulkOrders creates a full batch of exactly 100 parcels")
+    void processBulkOrders_Exactly100_AllCreated() {
+        List<MerchantOrderRequest> list = new ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            list.add(createSampleOrder("REF-" + i));
+        }
+        when(merchantOrderService.createMerchantOrder(any(), eq(merchantId), eq(senderUserId)))
+                .thenAnswer(invocation -> {
+                    MerchantOrderRequest order = invocation.getArgument(0);
+                    return MerchantOrderResponse.builder()
+                            .trackingNumber("SD-20261206-" + order.getMerchantOrderReference())
+                            .estimatedFee(new BigDecimal("450.00"))
+                            .currentStatus(ParcelStatus.CREATED)
+                            .merchantOrderReference(order.getMerchantOrderReference())
+                            .build();
+                });
+
+        BulkOrderResponse response = bulkOrderService.processBulkOrders(new BulkOrderRequest(list), merchantId, senderUserId);
+
+        assertEquals(100, response.getTotalReceived());
+        assertEquals(100, response.getSuccessfulCount());
+        assertEquals(0, response.getFailedCount());
+        assertEquals(100, response.getResults().size());
+        assertTrue(response.getResults().stream().allMatch(r -> "SUCCESS".equals(r.getStatus()) && r.getTrackingNumber() != null));
+        assertEquals(1, response.getResults().get(0).getRowNumber());
+        assertEquals(100, response.getResults().get(99).getRowNumber());
+        verify(merchantOrderService, times(100)).createMerchantOrder(any(), eq(merchantId), eq(senderUserId));
+    }
+
+    @Test
     @DisplayName("processBulkOrders enforces strict 100-parcel batch maximum limit")
     void processBulkOrders_Exceeds100_ThrowsException() {
         List<MerchantOrderRequest> list = new ArrayList<>();

@@ -37,10 +37,10 @@ type BulkColumn = (typeof BULK_COLUMNS)[number];
 export const BULK_TEMPLATE_CSV =
   BULK_COLUMNS.join(',') +
   '\n' +
-  '1,2,"Peliyagoda Warehouse 4","No. 42 Peradeniya Road, Kandy","Kasun Jayawardena","+94771234567",2.5,MEDIUM,DARAZ-101\n' +
-  '1,3,"Peliyagoda Warehouse 4","Main Street, Galle Fort, Galle","Anura Senanayake","+94719876543",1.2,SMALL,DARAZ-102\n' +
-  '1,4,"Peliyagoda Warehouse 4","Kurunegala Town, Kurunegala","Dilini Wickramasinghe","+94785556677",4.8,LARGE,DARAZ-103\n' +
-  '1,5,"Peliyagoda Warehouse 4","Hospital Road, Jaffna","Mahesh Gunathilaka","+94701112233",1.0,SMALL,DARAZ-104\n';
+  '1,4,"Peliyagoda Warehouse 4","No. 42 Peradeniya Road, Kandy","Kasun Jayawardena","+94771234567",2.5,MEDIUM,DARAZ-101\n' +
+  '1,7,"Peliyagoda Warehouse 4","Main Street, Galle Fort, Galle","Anura Senanayake","+94719876543",1.2,SMALL,DARAZ-102\n' +
+  '1,18,"Peliyagoda Warehouse 4","Kurunegala Town, Kurunegala","Dilini Wickramasinghe","+94785556677",4.8,LARGE,DARAZ-103\n' +
+  '1,10,"Peliyagoda Warehouse 4","Hospital Road, Jaffna","Mahesh Gunathilaka","+94701112233",1.0,SMALL,DARAZ-104\n';
 
 export interface ParsedRow {
   /** 1-based data row number in the file (the CSV header is not counted). */
