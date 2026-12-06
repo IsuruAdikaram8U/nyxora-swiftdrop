@@ -36,6 +36,8 @@ public class CourierParcelCardDto {
     private ParcelSize parcelSize;
     private BigDecimal estimatedFee;
     private int failureCount;
+    private String lastFailureReason;
+    private String lastFailureNote;
     private Instant createdAt;
     private Instant updatedAt;
 }

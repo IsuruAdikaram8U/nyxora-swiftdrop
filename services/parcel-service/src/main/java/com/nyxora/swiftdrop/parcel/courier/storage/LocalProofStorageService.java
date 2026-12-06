@@ -53,6 +53,11 @@ public class LocalProofStorageService implements ProofStorageService {
 
     @Override
     public ProofUploadResponseDto storeProof(UUID parcelId, MultipartFile file) {
+        return storeProof(parcelId, null, file);
+    }
+
+    @Override
+    public ProofUploadResponseDto storeProof(UUID parcelId, String trackingNumber, MultipartFile file) {
         if (parcelId == null) {
             throw new IllegalArgumentException("Parcel ID cannot be null.");
         }
@@ -70,8 +75,10 @@ public class LocalProofStorageService implements ProofStorageService {
             throw new IllegalArgumentException("Invalid file format. Only PNG, JPEG, and WEBP images are permitted.");
         }
 
-        // Generate safe unique filename: {parcelId}_{UUID-snippet}.{ext}
-        String safeFilename = String.format("%s_%s.%s", parcelId, UUID.randomUUID().toString().substring(0, 8), extension);
+        // Generate safe unique filename: {trackingNumber|parcelId}_{proof_photo|signature}_{UUID-snippet}.{ext}
+        String filePrefix = resolveFilePrefix(parcelId, trackingNumber);
+        String artifactType = resolveArtifactType(originalFilename);
+        String safeFilename = String.format("%s_%s_%s.%s", filePrefix, artifactType, UUID.randomUUID().toString().substring(0, 8), extension);
         Path targetPath = this.storageLocation.resolve(safeFilename).normalize();
 
         // Path traversal security check
@@ -135,6 +142,23 @@ public class LocalProofStorageService implements ProofStorageService {
             return "image/webp";
         }
         return "application/octet-stream";
+    }
+
+    private String resolveFilePrefix(UUID parcelId, String trackingNumber) {
+        if (StringUtils.hasText(trackingNumber)) {
+            String sanitized = trackingNumber.trim().replaceAll("[^A-Za-z0-9_-]", "");
+            if (StringUtils.hasText(sanitized)) {
+                return sanitized;
+            }
+        }
+        return parcelId.toString();
+    }
+
+    private String resolveArtifactType(String filename) {
+        if (filename != null && filename.toLowerCase().contains("signature")) {
+            return "signature";
+        }
+        return "proof_photo";
     }
 
     private String extractExtension(String originalFilename, String contentType) {

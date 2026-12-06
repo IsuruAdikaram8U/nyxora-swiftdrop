@@ -34,7 +34,11 @@ function getCourierHeaders(): Record<string, string> {
  */
 export async function getCourierRunsheet(): Promise<CourierRunsheetResponse> {
   const res = await api.get<CourierRunsheetResponse>('/api/v1/parcels/courier/runsheet', {
-    headers: getCourierHeaders(),
+    params: { _t: Date.now() },
+    headers: {
+      ...getCourierHeaders(),
+      'Cache-Control': 'no-cache',
+    },
   });
   return res.data;
 }
@@ -141,7 +145,11 @@ export async function uploadDeliveryProof(
  */
 export async function getCourierHistory(): Promise<CourierHistoryResponse> {
   const res = await api.get<CourierHistoryResponse>('/api/v1/parcels/courier/history', {
-    headers: getCourierHeaders(),
+    params: { _t: Date.now() },
+    headers: {
+      ...getCourierHeaders(),
+      'Cache-Control': 'no-cache',
+    },
   });
   return res.data;
 }

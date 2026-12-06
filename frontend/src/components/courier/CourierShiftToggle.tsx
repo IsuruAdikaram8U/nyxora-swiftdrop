@@ -94,24 +94,24 @@ export default function CourierShiftToggle() {
         onClick={handleToggle}
         disabled={loading}
         title={`Click to set ${isAvailable ? 'Off Duty' : 'On Duty'}`}
-        className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold transition-all border shadow-xs cursor-pointer ${
+        className={`flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 rounded-full text-xs font-semibold transition-all border shadow-xs cursor-pointer whitespace-nowrap shrink-0 ${
           isAvailable
             ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
             : 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
         }`}
       >
         {loading ? (
-          <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-500" />
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-500 shrink-0" />
         ) : isAvailable ? (
-          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
         ) : (
-          <Moon className="w-3.5 h-3.5 text-slate-500" />
+          <Moon className="w-3.5 h-3.5 text-slate-500 shrink-0" />
         )}
 
         <span>{isAvailable ? 'On Duty' : 'Off Duty'}</span>
 
         <span
-          className={`w-2 h-2 rounded-full ${
+          className={`w-2 h-2 rounded-full shrink-0 ${
             isAvailable ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
           }`}
         />

@@ -68,6 +68,11 @@ public class AwsS3ProofStorageService implements ProofStorageService {
 
     @Override
     public ProofUploadResponseDto storeProof(UUID parcelId, MultipartFile file) {
+        return storeProof(parcelId, null, file);
+    }
+
+    @Override
+    public ProofUploadResponseDto storeProof(UUID parcelId, String trackingNumber, MultipartFile file) {
         if (parcelId == null) {
             throw new IllegalArgumentException("Parcel ID cannot be null.");
         }
@@ -88,10 +93,14 @@ public class AwsS3ProofStorageService implements ProofStorageService {
         // If local mode is explicitly chosen or S3 credentials are not configured, fallback to local disk
         if ("local".equalsIgnoreCase(storageType) || !hasValidAwsCredentials()) {
             log.info("S3 storage unconfigured or set to 'local'. Storing delivery proof locally via fallback.");
-            return localFallback.storeProof(parcelId, file);
+            return trackingNumber != null
+                    ? localFallback.storeProof(parcelId, trackingNumber, file)
+                    : localFallback.storeProof(parcelId, file);
         }
 
-        String safeFilename = String.format("%s_%s.%s", parcelId, UUID.randomUUID().toString().substring(0, 8), extension);
+        String filePrefix = resolveFilePrefix(parcelId, trackingNumber);
+        String artifactType = resolveArtifactType(originalFilename);
+        String safeFilename = String.format("%s_%s_%s.%s", filePrefix, artifactType, UUID.randomUUID().toString().substring(0, 8), extension);
         String contentType = file.getContentType() != null ? file.getContentType() : "image/" + extension;
 
         try (S3Client s3Client = createS3Client()) {
@@ -117,12 +126,19 @@ public class AwsS3ProofStorageService implements ProofStorageService {
         } catch (Exception ex) {
             log.warn("Failed to upload proof to AWS S3. Gracefully falling back to local disk storage: {}",
                     PiiMaskingUtil.maskText(ex.getMessage()));
-            return localFallback.storeProof(parcelId, file);
+            return trackingNumber != null
+                    ? localFallback.storeProof(parcelId, trackingNumber, file)
+                    : localFallback.storeProof(parcelId, file);
         }
     }
 
     @Override
     public PresignedProofResponseDto generatePresignedUrl(UUID parcelId, String filename, String contentType) {
+        return generatePresignedUrl(parcelId, null, filename, contentType);
+    }
+
+    @Override
+    public PresignedProofResponseDto generatePresignedUrl(UUID parcelId, String trackingNumber, String filename, String contentType) {
         if (parcelId == null) {
             throw new IllegalArgumentException("Parcel ID cannot be null.");
         }
@@ -141,7 +157,9 @@ public class AwsS3ProofStorageService implements ProofStorageService {
             throw new IllegalArgumentException("Invalid file format. Only PNG, JPEG, and WEBP images are permitted.");
         }
 
-        String safeFilename = String.format("%s_%s.%s", parcelId, UUID.randomUUID().toString().substring(0, 8), extension);
+        String filePrefix = resolveFilePrefix(parcelId, trackingNumber);
+        String artifactType = resolveArtifactType(filename);
+        String safeFilename = String.format("%s_%s_%s.%s", filePrefix, artifactType, UUID.randomUUID().toString().substring(0, 8), extension);
         String resolvedContentType = StringUtils.hasText(contentType) ? contentType : "image/" + extension;
 
         try (S3Presigner presigner = S3Presigner.builder()
@@ -225,6 +243,23 @@ public class AwsS3ProofStorageService implements ProofStorageService {
                         AwsBasicCredentials.create(accessKey, secretKey)
                 ))
                 .build();
+    }
+
+    private String resolveFilePrefix(UUID parcelId, String trackingNumber) {
+        if (StringUtils.hasText(trackingNumber)) {
+            String sanitized = trackingNumber.trim().replaceAll("[^A-Za-z0-9_-]", "");
+            if (StringUtils.hasText(sanitized)) {
+                return sanitized;
+            }
+        }
+        return parcelId.toString();
+    }
+
+    private String resolveArtifactType(String filename) {
+        if (filename != null && filename.toLowerCase().contains("signature")) {
+            return "signature";
+        }
+        return "proof_photo";
     }
 
     private String extractExtension(String originalFilename, String contentType) {
