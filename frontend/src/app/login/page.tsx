@@ -19,7 +19,18 @@ import {
 } from 'lucide-react';
 import api from '@/lib/api';
 import { authStorage } from '@/lib/auth';
+import { GoogleSignInCancelledError, getGoogleClientId, requestGoogleAccessToken } from '@/lib/googleAuth';
 import { useToast } from '@/components/layout/ToastContext';
+
+/** auth-service AuthResponse, returned by both /login and /google. */
+interface AuthResponse {
+  accessToken: string;
+  refreshToken: string;
+  userId: string;
+  email?: string;
+  role: string;
+  fullName?: string;
+}
 
 interface DemoAccount {
   label: string;
@@ -74,6 +85,7 @@ function LoginForm() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const redirectUrl = searchParams.get('redirect');
@@ -96,100 +108,137 @@ function LoginForm() {
     setErrorMessage(null);
 
     try {
-      const response = await api.post('/api/v1/auth/login', {
+      const response = await api.post<AuthResponse>('/api/v1/auth/login', {
         email: email.trim().toLowerCase(),
         password,
       });
-
-      const data = response.data;
-      const { accessToken, refreshToken, userId, role, fullName } = data;
-
-      // Persist authenticated session
-      authStorage.setSession(
-        { accessToken, refreshToken },
-        {
-          userId,
-          email,
-          role,
-          fullName: fullName || email,
-          status: 'ACTIVE',
-        }
-      );
-
-      toast.success(`Welcome back, ${fullName || email}!`);
-
-      // 1. Check if an explicit redirect param was provided and role is authorized
-      if (redirectUrl) {
-        router.push(redirectUrl);
-        return;
-      }
-
-      // 2. Default landing destination per role
-      if (role === 'ROLE_ADMIN') {
-        router.push('/admin/pricing');
-      } else if (role === 'ROLE_MERCHANT') {
-        router.push('/merchant/dashboard');
-      } else if (role === 'ROLE_COURIER') {
-        router.push('/courier/runsheet');
-      } else {
-        router.push('/customer/book');
-      }
+      completeLogin(response.data, email.trim().toLowerCase());
     } catch (err: unknown) {
-      const error = err as {
-        response?: {
-          status: number;
-          data?: {
-            title?: string;
-            detail?: string;
-            type?: string;
-          };
-        };
-      };
-
-      const status = error.response?.status;
-      const errorData = error.response?.data;
-      const detail = errorData?.detail || '';
-      const type = errorData?.type || '';
-      const title = errorData?.title || '';
-
-      // Account Lifecycle State Interception (403 Forbidden)
-      if (status === 403 || type.includes('account-') || title.includes('Account')) {
-        if (type.includes('pending-approval') || detail.includes('pending approval')) {
-          toast.warning('Account awaiting review');
-          router.push('/pending-approval');
-          return;
-        }
-
-        if (type.includes('account-rejected') || detail.includes('rejected')) {
-          toast.error('Account application was rejected');
-          const reasonMatch = detail.match(/Reason:\s*(.*)/i);
-          const reason = reasonMatch ? reasonMatch[1] : detail;
-          router.push(`/rejected?reason=${encodeURIComponent(reason)}`);
-          return;
-        }
-
-        if (type.includes('account-suspended') || detail.includes('suspended')) {
-          toast.error('Account has been suspended');
-          router.push('/suspended');
-          return;
-        }
-      }
-
-      const message =
-        detail ||
-        (status === 401
-          ? 'Invalid email or password.'
-          : 'Unable to connect to authentication service. Please ensure services are running.');
-
-      setErrorMessage(message);
-      toast.error(message);
+      handleAuthError(err, 'Invalid email or password.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleGoogleLogin = () => {
-    toast.info('Google OAuth 2.0 flow is ready for production token exchange.');
+  // Shared by password and Google sign-in: store the session and go to the role's home page.
+  const completeLogin = (data: AuthResponse, fallbackEmail: string) => {
+    const { accessToken, refreshToken, userId, role, fullName } = data;
+    const userEmail = data.email || fallbackEmail;
+
+    authStorage.setSession(
+      { accessToken, refreshToken },
+      {
+        userId,
+        email: userEmail,
+        role,
+        fullName: fullName || userEmail,
+        status: 'ACTIVE',
+      }
+    );
+
+    toast.success(`Welcome back, ${fullName || userEmail}!`);
+
+    // 1. Check if an explicit redirect param was provided and role is authorized
+    if (redirectUrl) {
+      router.push(redirectUrl);
+      return;
+    }
+
+    // 2. Default landing destination per role
+    if (role === 'ROLE_ADMIN') {
+      router.push('/admin/pricing');
+    } else if (role === 'ROLE_MERCHANT') {
+      router.push('/merchant/dashboard');
+    } else if (role === 'ROLE_COURIER') {
+      router.push('/courier/runsheet');
+    } else {
+      router.push('/customer/book');
+    }
+  };
+
+  const handleAuthError = (err: unknown, unauthorizedMessage: string) => {
+    const error = err as {
+      response?: {
+        status: number;
+        data?: {
+          title?: string;
+          detail?: string;
+          type?: string;
+        };
+      };
+    };
+
+    const status = error.response?.status;
+    const errorData = error.response?.data;
+    const detail = errorData?.detail || '';
+    const type = errorData?.type || '';
+    const title = errorData?.title || '';
+
+    // Account Lifecycle State Interception (403 Forbidden)
+    if (status === 403 || type.includes('account-') || title.includes('Account')) {
+      if (type.includes('pending-approval') || detail.includes('pending approval')) {
+        toast.warning('Account awaiting review');
+        router.push('/pending-approval');
+        return;
+      }
+
+      if (type.includes('account-rejected') || detail.includes('rejected')) {
+        toast.error('Account application was rejected');
+        const reasonMatch = detail.match(/Reason:\s*(.*)/i);
+        const reason = reasonMatch ? reasonMatch[1] : detail;
+        router.push(`/rejected?reason=${encodeURIComponent(reason)}`);
+        return;
+      }
+
+      if (type.includes('account-suspended') || detail.includes('suspended')) {
+        toast.error('Account has been suspended');
+        router.push('/suspended');
+        return;
+      }
+    }
+
+    const message =
+      detail ||
+      (status === 401
+        ? unauthorizedMessage
+        : 'Unable to connect to authentication service. Please ensure services are running.');
+
+    setErrorMessage(message);
+    toast.error(message);
+  };
+
+  const handleGoogleLogin = async () => {
+    const clientId = getGoogleClientId();
+    if (!clientId) {
+      const message = 'Google sign-in is not configured on this server yet. Please sign in with your email and password.';
+      setErrorMessage(message);
+      toast.error(message);
+      return;
+    }
+
+    setGoogleLoading(true);
+    setErrorMessage(null);
+
+    let googleToken: string;
+    try {
+      googleToken = await requestGoogleAccessToken(clientId);
+    } catch (err: unknown) {
+      setGoogleLoading(false);
+      if (err instanceof GoogleSignInCancelledError) return;
+      const message = err instanceof Error ? err.message : 'Google sign-in failed.';
+      setErrorMessage(message);
+      toast.error(message);
+      return;
+    }
+
+    try {
+      const response = await api.post<AuthResponse>('/api/v1/auth/google', { idToken: googleToken });
+      completeLogin(response.data, '');
+    } catch (err: unknown) {
+      handleAuthError(err, 'Google sign-in could not be verified. Please try again.');
+    } finally {
+      setGoogleLoading(false);
+    }
   };
 
   return (
@@ -311,8 +360,12 @@ function LoginForm() {
             <button
               onClick={handleGoogleLogin}
               type="button"
-              className="w-full flex items-center justify-center gap-3 py-2.5 px-4 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-colors shadow-2xs"
+              disabled={googleLoading || loading}
+              className="w-full flex items-center justify-center gap-3 py-2.5 px-4 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-colors shadow-2xs disabled:opacity-60 disabled:cursor-not-allowed"
             >
+              {googleLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin text-slate-500" />
+              ) : (
               <svg className="w-4 h-4" viewBox="0 0 24 24">
                 <path
                   fill="#4285F4"
@@ -331,7 +384,8 @@ function LoginForm() {
                   d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
                 />
               </svg>
-              <span>Continue with Google</span>
+              )}
+              <span>{googleLoading ? 'Signing in with Google...' : 'Continue with Google'}</span>
             </button>
           </div>
 

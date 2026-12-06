@@ -80,6 +80,9 @@ services:
     container_name: swiftdrop-auth
     environment:
       <<: *db-env
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_MOCK_ENABLED: ${GOOGLE_MOCK_ENABLED:-true}
+      APPLE_MOCK_ENABLED: ${APPLE_MOCK_ENABLED:-true}
     ports:
       - "8081:8081"
     depends_on: *depends-infra
@@ -170,6 +173,7 @@ services:
         # Baked into the browser bundle: must be reachable from YOUR BROWSER, so localhost
         NEXT_PUBLIC_API_URL: http://localhost:8080
         NEXT_PUBLIC_WEBSOCKET_URL: http://localhost:8080/ws-swiftdrop
+        NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     image: swiftdrop/frontend:local
     container_name: swiftdrop-frontend
     restart: on-failure

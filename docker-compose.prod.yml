@@ -45,6 +45,7 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${PUBLIC_URL:?Set PUBLIC_URL in .env}
         NEXT_PUBLIC_WEBSOCKET_URL: ${PUBLIC_URL}/ws-swiftdrop
+        NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     image: swiftdrop/frontend:prod
     restart: unless-stopped
     ports: !reset []
@@ -58,6 +59,11 @@ services:
     mem_limit: 640m
 
   auth-service:
+    environment:
+      # Real Google tokens only in production: sandbox "google_demo_<email>" tokens would let
+      # anyone sign in as any existing user by email.
+      GOOGLE_MOCK_ENABLED: "false"
+      APPLE_MOCK_ENABLED: "false"
     restart: unless-stopped
     ports: !reset []
     mem_limit: 896m

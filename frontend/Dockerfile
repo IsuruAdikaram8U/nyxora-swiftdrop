@@ -20,8 +20,11 @@ COPY . .
 # They must be URLs the user's BROWSER can reach (the gateway on the host).
 ARG NEXT_PUBLIC_API_URL=http://localhost:8080
 ARG NEXT_PUBLIC_WEBSOCKET_URL=http://localhost:8080/ws-swiftdrop
+# Google OAuth Web client ID for "Continue with Google". Empty = the button explains it is not configured.
+ARG NEXT_PUBLIC_GOOGLE_CLIENT_ID
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
     NEXT_PUBLIC_WEBSOCKET_URL=$NEXT_PUBLIC_WEBSOCKET_URL \
+    NEXT_PUBLIC_GOOGLE_CLIENT_ID=$NEXT_PUBLIC_GOOGLE_CLIENT_ID \
     NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
