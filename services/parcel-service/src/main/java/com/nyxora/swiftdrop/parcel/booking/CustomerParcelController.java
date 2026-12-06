@@ -11,6 +11,8 @@ import com.nyxora.swiftdrop.parcel.merchant.MerchantIdentity;
 import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteRequest;
 import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteResponse;
 import com.nyxora.swiftdrop.parcel.pricing.QuoteTier;
+import com.nyxora.swiftdrop.parcel.proof.DeliveryProofService;
+import com.nyxora.swiftdrop.parcel.proof.dto.DeliveryProofResponse;
 import com.nyxora.swiftdrop.parcel.receipt.ParcelReceiptService;
 import com.nyxora.swiftdrop.parcel.tracking.ParcelTrackingService;
 import com.nyxora.swiftdrop.parcel.tracking.dto.ParcelTrackingResponse;
@@ -55,6 +57,7 @@ public class CustomerParcelController {
         private final ParcelTrackingService parcelTrackingService;
         private final ParcelReceiptService parcelReceiptService;
         private final ParcelHistoryService parcelHistoryService;
+        private final DeliveryProofService deliveryProofService;
 
         /**
          * Public instant rate quote endpoint.
@@ -150,6 +153,24 @@ public class CustomerParcelController {
                                 .header(HttpHeaders.CACHE_CONTROL, "must-revalidate, post-check=0, pre-check=0")
                                 .contentType(MediaType.APPLICATION_PDF)
                                 .body(pdfBytes);
+        }
+
+        /**
+         * Delivery proof viewing endpoint for the parcel's owner.
+         * Returns the hand-over photo, signature and receiver name captured by the courier.
+         */
+        @GetMapping("/{id}/delivery-proof")
+        @PreAuthorize("hasAnyRole('CUSTOMER', 'MERCHANT', 'ADMIN')")
+        @SecurityRequirement(name = "BearerAuth")
+        @Operation(summary = "View delivery proof of a delivered parcel", description = "Returns the courier's delivery photo, recipient signature and hand-over note. Only the sender, owning merchant or an admin may view it.")
+        public ResponseEntity<DeliveryProofResponse> getDeliveryProof(
+                        @PathVariable UUID id,
+                        @Parameter(description = "Authenticated user UUID injected by API Gateway", required = true) @RequestHeader("X-User-Id") UUID requesterUserId,
+                        @Parameter(hidden = true) @RequestHeader(value = MerchantIdentity.HEADER, required = false) String merchantIdHeader,
+                        Authentication authentication) {
+                log.info("Processing delivery proof request for parcelId={}, requesterUserId={}", id, requesterUserId);
+                return ResponseEntity.ok(deliveryProofService.getDeliveryProof(id, requesterUserId,
+                                parseOptionalMerchantId(merchantIdHeader), authentication.getAuthorities()));
         }
 
         private boolean hasRole(Collection<? extends GrantedAuthority> authorities, String role) {

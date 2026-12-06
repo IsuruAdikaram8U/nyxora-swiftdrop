@@ -51,8 +51,10 @@ class ParcelHistoryServiceTest {
         merchantId = UUID.randomUUID();
         pageable = PageRequest.of(0, 10);
 
-        DeliveryZone origin = DeliveryZone.builder().id(1).zoneCode("WP-COL-01").zoneName("Colombo Central").build();
-        DeliveryZone dest = DeliveryZone.builder().id(2).zoneCode("CP-KAN-01").zoneName("Kandy Metro").build();
+        DeliveryZone origin = DeliveryZone.builder().id(1).zoneCode("WP-COL-01").zoneName("Colombo Central")
+                .hubLocation("No. 120, Baseline Road, Colombo 09").build();
+        DeliveryZone dest = DeliveryZone.builder().id(2).zoneCode("CP-KAN-01").zoneName("Kandy Metro")
+                .hubLocation("No. 32, William Gopallawa Mawatha, Kandy").build();
 
         mockParcel = Parcel.builder()
                 .id(UUID.randomUUID())
@@ -96,6 +98,9 @@ class ParcelHistoryServiceTest {
         assertThat(response.getContent().get(0).getTrackingNumber()).isEqualTo("SD-20261107-7K9P2X");
         assertThat(response.getContent().get(0).getOriginZoneName()).isEqualTo("Colombo Central");
         assertThat(response.getContent().get(0).getDestinationZoneName()).isEqualTo("Kandy Metro");
+        assertThat(response.getContent().get(0).getOriginHubLocation()).isEqualTo("No. 120, Baseline Road, Colombo 09");
+        assertThat(response.getContent().get(0).getDestinationHubLocation())
+                .isEqualTo("No. 32, William Gopallawa Mawatha, Kandy");
 
         verify(parcelRepository, times(1)).findBySenderUserId(customerUserId, pageable);
         verify(parcelRepository, never()).findBySenderUserIdAndCurrentStatus(any(), any(), any());

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   X,
@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { OrderSummary } from '@/types/order';
 import OrderHistoryStatusBadge from './OrderHistoryStatusBadge';
+import DeliveryProofPanel from './DeliveryProofPanel';
 import Button from '@/components/ui/Button';
 
 interface OrderDetailModalProps {
@@ -34,6 +35,9 @@ export default function OrderDetailModal({
   onDownloadReceipt,
   isDownloadingReceipt,
 }: OrderDetailModalProps) {
+  const [expandedHubOrderId, setExpandedHubOrderId] = useState<string | null>(null);
+  const showHubAddresses = Boolean(order && expandedHubOrderId === order.parcelId);
+
   // Close on Escape key press
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -143,6 +147,45 @@ export default function OrderDetailModal({
                   {order.dropoffAddress || 'No dropoff address recorded.'}
                 </span>
               </div>
+
+              {(order.originHubLocation || order.destinationHubLocation) && (
+                <div className="pt-2 border-t border-slate-200/60">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedHubOrderId((current) =>
+                        current === order.parcelId ? null : order.parcelId
+                      )
+                    }
+                    aria-expanded={showHubAddresses}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-700 transition-colors cursor-pointer"
+                  >
+                    <MapPin className="w-3 h-3" aria-hidden="true" />
+                    <span>{showHubAddresses ? 'Hide hub addresses' : 'View hub addresses'}</span>
+                  </button>
+
+                  {showHubAddresses && (
+                    <dl className="mt-2 space-y-2 text-xs">
+                      {order.originHubLocation && (
+                        <div>
+                          <dt className="text-[10px] text-slate-400">
+                            {order.originZoneName || 'Origin Hub'}
+                          </dt>
+                          <dd className="text-slate-700">{order.originHubLocation}</dd>
+                        </div>
+                      )}
+                      {order.destinationHubLocation && (
+                        <div>
+                          <dt className="text-[10px] text-slate-400">
+                            {order.destinationZoneName || 'Destination Hub'}
+                          </dt>
+                          <dd className="text-slate-700">{order.destinationHubLocation}</dd>
+                        </div>
+                      )}
+                    </dl>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -207,6 +250,10 @@ export default function OrderDetailModal({
               </div>
             </div>
           </div>
+
+          {order.currentStatus === 'DELIVERED' && (
+            <DeliveryProofPanel key={order.parcelId} parcelId={order.parcelId} />
+          )}
         </div>
 
         {/* Footer Actions */}

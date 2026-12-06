@@ -48,6 +48,12 @@ public class OrderSummaryDto {
     @Schema(description = "Destination zone name", example = "Kandy Metro")
     private String destinationZoneName;
 
+    @Schema(description = "Origin hub street address", example = "No. 120, Baseline Road, Colombo 09")
+    private String originHubLocation;
+
+    @Schema(description = "Destination hub street address", example = "No. 32, William Gopallawa Mawatha, Kandy")
+    private String destinationHubLocation;
+
     @Schema(description = "Weight in kilograms", example = "2.50")
     private BigDecimal weightKg;
 

@@ -113,6 +113,9 @@ public class ParcelHistoryServiceImpl implements ParcelHistoryService {
                 .dropoffAddress(parcel.getDropoffAddress())
                 .originZoneName(parcel.getOriginZone() != null ? parcel.getOriginZone().getZoneName() : null)
                 .destinationZoneName(parcel.getDestinationZone() != null ? parcel.getDestinationZone().getZoneName() : null)
+                .originHubLocation(parcel.getOriginZone() != null ? parcel.getOriginZone().getHubLocation() : null)
+                .destinationHubLocation(
+                        parcel.getDestinationZone() != null ? parcel.getDestinationZone().getHubLocation() : null)
                 .weightKg(parcel.getWeightKg())
                 .parcelSize(parcel.getParcelSize())
                 .estimatedFee(parcel.getEstimatedFee())

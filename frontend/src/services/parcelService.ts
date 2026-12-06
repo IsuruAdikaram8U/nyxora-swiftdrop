@@ -10,6 +10,7 @@ import {
 import { ParcelTrackingResponse } from '@/types/tracking';
 import {
   CustomerOrderQuery,
+  DeliveryProof,
   OrderSummary,
   PagedOrderResponse,
 } from '@/types/order';
@@ -193,4 +194,42 @@ export async function downloadReceiptPdf(parcelId: string): Promise<Blob> {
     responseType: 'blob',
   });
   return new Blob([response.data], { type: 'application/pdf' });
+}
+
+
+/**
+ * Service to fetch the courier's proof of delivery for a delivered parcel.
+ * Calls GET /api/v1/parcels/{id}/delivery-proof (owner/merchant/admin only).
+ */
+export async function getDeliveryProof(parcelId: string): Promise<DeliveryProof> {
+  const response = await api.get<DeliveryProof>(
+    `/api/v1/parcels/${parcelId}/delivery-proof`,
+    { headers: getCustomerAuthHeaders() }
+  );
+  return response.data;
+}
+
+/**
+ * Resolves a proof image reference into something an <img> can display.
+ * Proof files served by our own gateway need the Bearer token, which an <img> tag cannot send,
+ * so they are fetched as a blob and exposed as a temporary object URL (same approach as the PDF receipt).
+ * Absolute URLs (for example cloud storage links) are used as-is.
+ */
+export async function loadProofImageSource(url?: string | null): Promise<string | null> {
+  const trimmed = url?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (/^(data:|blob:)/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^https?:\/\//i.test(trimmed) && !trimmed.includes('/api/v1/parcels/proofs/')) {
+    return trimmed;
+  }
+
+  const response = await api.get(trimmed, {
+    headers: getCustomerAuthHeaders(),
+    responseType: 'blob',
+  });
+  return URL.createObjectURL(response.data as Blob);
 }

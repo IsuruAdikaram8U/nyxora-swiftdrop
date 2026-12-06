@@ -73,6 +73,8 @@ public class SecurityConfig {
                         .hasAnyRole("CUSTOMER", "MERCHANT", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/parcels/*/receipt/pdf")
                         .hasAnyRole("CUSTOMER", "MERCHANT", "ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/parcels/*/delivery-proof")
+                        .hasAnyRole("CUSTOMER", "MERCHANT", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/parcels/customer/**").hasAnyRole("CUSTOMER", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/parcels/merchant/**").hasAnyRole("MERCHANT", "ADMIN")
 

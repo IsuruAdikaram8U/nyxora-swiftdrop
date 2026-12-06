@@ -63,6 +63,9 @@ class CustomerParcelControllerTest {
     @MockBean
     private com.nyxora.swiftdrop.parcel.history.ParcelHistoryService parcelHistoryService;
 
+    @MockBean
+    private com.nyxora.swiftdrop.parcel.proof.DeliveryProofService deliveryProofService;
+
     // ─────────────────────────────────────────────
     //  QUOTE ENDPOINT: POST /api/v1/parcels/quote
     // ─────────────────────────────────────────────
@@ -602,6 +605,79 @@ class CustomerParcelControllerTest {
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().bytes(mockPdf));
 
         verify(parcelReceiptService).generateReceiptPdf(eq(parcelId), eq(userId), isNull(), any());
+    }
+
+    // ─────────────────────────────────────────────
+    //  DELIVERY PROOF ENDPOINT: GET /api/v1/parcels/{id}/delivery-proof
+    // ─────────────────────────────────────────────
+
+    @Test
+    @DisplayName("GET /api/v1/parcels/{id}/delivery-proof returns 403 when unauthenticated")
+    void getDeliveryProof_unauthenticated_returns403() throws Exception {
+        mockMvc.perform(get("/api/v1/parcels/" + UUID.randomUUID() + "/delivery-proof"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/parcels/{id}/delivery-proof returns proof details for the owning customer")
+    void getDeliveryProof_authorized_returnsProof() throws Exception {
+        UUID parcelId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+
+        com.nyxora.swiftdrop.parcel.proof.dto.DeliveryProofResponse proof =
+                com.nyxora.swiftdrop.parcel.proof.dto.DeliveryProofResponse.builder()
+                        .parcelId(parcelId)
+                        .trackingNumber("SD-20261107-7K9P2X")
+                        .currentStatus(ParcelStatus.DELIVERED)
+                        .deliveredAt(Instant.parse("2026-11-08T10:15:00Z"))
+                        .recipientSignatureName("Kamal Perera")
+                        .proofPhotoUrl("/api/v1/parcels/proofs/photo.png")
+                        .build();
+
+        when(deliveryProofService.getDeliveryProof(eq(parcelId), eq(userId), isNull(), any())).thenReturn(proof);
+
+        mockMvc.perform(get("/api/v1/parcels/" + parcelId + "/delivery-proof")
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_CUSTOMER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.trackingNumber").value("SD-20261107-7K9P2X"))
+                .andExpect(jsonPath("$.recipientSignatureName").value("Kamal Perera"))
+                .andExpect(jsonPath("$.proofPhotoUrl").value("/api/v1/parcels/proofs/photo.png"));
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/parcels/{id}/delivery-proof passes X-Merchant-Id header to the service")
+    void getDeliveryProof_merchantHeader_passesMerchantId() throws Exception {
+        UUID parcelId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UUID merchantId = UUID.randomUUID();
+
+        when(deliveryProofService.getDeliveryProof(eq(parcelId), eq(userId), eq(merchantId), any()))
+                .thenReturn(com.nyxora.swiftdrop.parcel.proof.dto.DeliveryProofResponse.builder()
+                        .parcelId(parcelId).currentStatus(ParcelStatus.DELIVERED).build());
+
+        mockMvc.perform(get("/api/v1/parcels/" + parcelId + "/delivery-proof")
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_MERCHANT")
+                        .header("X-Merchant-Id", merchantId.toString()))
+                .andExpect(status().isOk());
+
+        verify(deliveryProofService).getDeliveryProof(eq(parcelId), eq(userId), eq(merchantId), any());
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/parcels/{id}/delivery-proof returns 404 when parcel is not delivered yet")
+    void getDeliveryProof_notDelivered_returns404() throws Exception {
+        UUID parcelId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+
+        when(deliveryProofService.getDeliveryProof(eq(parcelId), eq(userId), any(), any()))
+                .thenThrow(new ResourceNotFoundException("Delivery proof is not available until the parcel has been delivered."));
+
+        mockMvc.perform(get("/api/v1/parcels/" + parcelId + "/delivery-proof")
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_CUSTOMER"))
+                .andExpect(status().isNotFound());
     }
 
     // ─────────────────────────────────────────────
