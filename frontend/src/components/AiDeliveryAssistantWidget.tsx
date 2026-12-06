@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bot, MessageCircle, RotateCcw, Send, X } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import Spinner from '@/components/ui/Spinner';
@@ -22,6 +23,66 @@ const INITIAL_MESSAGE: ChatMessage = {
   content:
     'Hi! I can help you track a parcel or estimate delivery rates. What would you like to know?',
 };
+
+function renderInlineFormatting(text: string): ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-slate-900">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return (
+        <em key={idx} className="italic text-slate-600">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
+    return part;
+  });
+}
+
+function renderFormattedMessage(content: string): ReactNode[] {
+  // Normalize inline bullets (e.g. "details: * **Status:** ... * **Origin:** ...") onto separate lines
+  const normalized = content
+    .replace(/\s+\*\s+(?=\*\*|[A-Z])/g, '\n* ')
+    .replace(/\s+(\*\*[A-Za-z][^*]*:\*\*)/g, '\n$1');
+  const lines = normalized.split(/\r?\n/);
+  const blocks: ReactNode[] = [];
+  let listItems: string[] = [];
+
+  const flushList = (keyPrefix: string) => {
+    if (listItems.length === 0) return;
+    blocks.push(
+      <ul key={`${keyPrefix}-list`} className="list-disc space-y-1 pl-4">
+        {listItems.map((item, i) => (
+          <li key={i}>{renderInlineFormatting(item)}</li>
+        ))}
+      </ul>
+    );
+    listItems = [];
+  };
+
+  lines.forEach((rawLine, index) => {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList(`line-${index}`);
+      return;
+    }
+    if (/^[-*]\s+/.test(line)) {
+      listItems.push(line.replace(/^[-*]\s+/, ''));
+      return;
+    }
+    flushList(`line-${index}`);
+    blocks.push(<p key={`p-${index}`}>{renderInlineFormatting(line)}</p>);
+  });
+
+  flushList('end');
+  return blocks;
+}
 
 const SUGGESTED_QUESTIONS = [
   'Where is my parcel?',
@@ -194,7 +255,11 @@ export default function AiDeliveryAssistantWidget() {
                         : 'rounded-bl-md border border-slate-200 bg-white text-slate-700'
                   }`}
                 >
-                  <p>{message.content}</p>
+                  {message.role === 'user' ? (
+                    <p className="whitespace-pre-wrap">{message.content}</p>
+                  ) : (
+                    <div className="space-y-1.5">{renderFormattedMessage(message.content)}</div>
+                  )}
                   {message.isError && failedMessage && (
                     <button
                       type="button"

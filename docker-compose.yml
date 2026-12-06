@@ -153,6 +153,7 @@ services:
       PARCEL_SERVICE_URL: http://parcel-service:8082
       PARCEL_SERVICE_WS_URL: ws://parcel-service:8082
       NOTIFICATION_SERVICE_URL: http://notification-webhook-service:8083
+      AI_SERVICE_URL: http://ai-assistant-service:8084
       CORS_ALLOWED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
     ports:
       - "8080:8080"
