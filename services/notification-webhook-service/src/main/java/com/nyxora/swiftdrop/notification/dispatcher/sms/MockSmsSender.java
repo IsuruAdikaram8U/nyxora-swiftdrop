@@ -3,6 +3,7 @@ package com.nyxora.swiftdrop.notification.dispatcher.sms;
 import com.nyxora.swiftdrop.common.security.util.PiiMaskingUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 /**
@@ -15,8 +16,9 @@ import org.springframework.stereotype.Service;
  * - Provides defensive input validation to guard against null or blank phone numbers and message bodies.
  */
 @Service
+@ConditionalOnProperty(name = "app.notification.sms.provider", havingValue = "mock", matchIfMissing = true)
 @Slf4j
-public class MockSmsSender {
+public class MockSmsSender implements SmsSender {
 
     @Value("${app.notification.sms.mock-enabled:true}")
     private boolean mockEnabled;
@@ -28,6 +30,7 @@ public class MockSmsSender {
      * @param message The SMS text payload
      * @return true if simulated dispatch succeeded or was safely processed; false if discarded due to invalid input or disabled flag
      */
+    @Override
     public boolean sendSms(String recipientPhone, String message) {
         if (!mockEnabled) {
             log.info("Mock SMS sender is disabled via configuration. Skipping SMS transmission.");
