@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import AppShell from '@/components/layout/AppShell';
 import CourierShiftToggle from '@/components/courier/CourierShiftToggle';
+import PwaInstallBanner from '@/components/courier/PwaInstallBanner';
 import { getCourierRunsheet, updateParcelStatus } from '@/services/courierService';
 import { CourierParcelCard, CourierRunsheetResponse, ParcelStatus } from '@/types/courier';
 import { useToast } from '@/components/layout/ToastContext';
@@ -240,6 +241,9 @@ export default function CourierRunsheetPage() {
   return (
     <AppShell>
       <div className="max-w-5xl mx-auto space-y-4 sm:space-y-6 pb-12">
+        {/* PWA Install Prompt Banner (Mobile & Desktop) */}
+        <PwaInstallBanner />
+
         {/* Top Header Card */}
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm border border-slate-200/80">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
