@@ -33,4 +33,9 @@ public interface ParcelStatusHistoryRepository extends JpaRepository<ParcelStatu
      * Used to read the delivery proof captured when the parcel was marked DELIVERED.
      */
     Optional<ParcelStatusHistory> findFirstByParcel_IdAndStatusOrderByCreatedAtDesc(UUID parcelId, ParcelStatus status);
+
+    /**
+     * Removes status history rows for a cancelled CREATED parcel before deleting the parcel record.
+     */
+    void deleteByParcel_Id(UUID parcelId);
 }

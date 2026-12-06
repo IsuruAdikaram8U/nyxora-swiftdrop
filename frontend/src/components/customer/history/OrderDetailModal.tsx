@@ -14,6 +14,7 @@ import {
   ArrowRight,
   ShieldCheck,
   Navigation,
+  Trash2,
 } from 'lucide-react';
 import { OrderSummary } from '@/types/order';
 import OrderHistoryStatusBadge from './OrderHistoryStatusBadge';
@@ -26,6 +27,8 @@ interface OrderDetailModalProps {
   onCopyTracking: (tracking: string) => void;
   onDownloadReceipt: (order: OrderSummary) => void;
   isDownloadingReceipt: boolean;
+  onCancelOrder?: (order: OrderSummary) => Promise<boolean>;
+  isCancellingOrder?: boolean;
 }
 
 export default function OrderDetailModal({
@@ -34,9 +37,14 @@ export default function OrderDetailModal({
   onCopyTracking,
   onDownloadReceipt,
   isDownloadingReceipt,
+  onCancelOrder,
+  isCancellingOrder = false,
 }: OrderDetailModalProps) {
   const [expandedHubOrderId, setExpandedHubOrderId] = useState<string | null>(null);
+  const [confirmCancelOrderId, setConfirmCancelOrderId] = useState<string | null>(null);
   const showHubAddresses = Boolean(order && expandedHubOrderId === order.parcelId);
+  const isConfirmingCancel = Boolean(order && confirmCancelOrderId === order.parcelId);
+  const canCancel = Boolean(order && order.currentStatus === 'CREATED' && onCancelOrder);
 
   // Close on Escape key press
   useEffect(() => {
@@ -71,7 +79,7 @@ export default function OrderDetailModal({
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-2xl border border-slate-200/90 shadow-2xl max-w-lg w-full overflow-hidden flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl border border-slate-200/90 shadow-2xl max-w-xl w-full overflow-hidden flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -254,33 +262,67 @@ export default function OrderDetailModal({
           {order.currentStatus === 'DELIVERED' && (
             <DeliveryProofPanel key={order.parcelId} parcelId={order.parcelId} />
           )}
+
+          {canCancel && isConfirmingCancel && (
+            <div className="rounded-xl bg-rose-50 border border-rose-200 p-3.5 space-y-2.5">
+              <p className="text-xs font-semibold text-rose-900">
+                Cancel booking <span className="font-mono">{order.trackingNumber}</span>?
+              </p>
+              <p className="text-[11px] text-rose-700 leading-relaxed">
+                This permanently removes the unassigned booking before courier pickup.
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={isCancellingOrder}
+                  onClick={() => setConfirmCancelOrderId(null)}
+                >
+                  Keep
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  loading={isCancellingOrder}
+                  onClick={() => void onCancelOrder?.(order)}
+                >
+                  Confirm Cancel
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50/50">
-          <Button variant="secondary" size="sm" onClick={onClose}>
-            Close
+        <div className="flex flex-wrap items-center justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50/50">
+          <Link
+            href={`/customer/track?code=${encodeURIComponent(order.trackingNumber)}`}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+          >
+            <Navigation className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Track Live</span>
+          </Link>
+
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => onDownloadReceipt(order)}
+            loading={isDownloadingReceipt}
+            leftIcon={<FileText className="w-4 h-4" />}
+          >
+            Download PDF Receipt
           </Button>
 
-          <div className="flex items-center gap-2">
-            <Link
-              href={`/customer/track?code=${encodeURIComponent(order.trackingNumber)}`}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
-            >
-              <Navigation className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Track Live</span>
-            </Link>
-
+          {canCancel && !isConfirmingCancel && (
             <Button
-              variant="primary"
+              variant="danger"
               size="sm"
-              onClick={() => onDownloadReceipt(order)}
-              loading={isDownloadingReceipt}
-              leftIcon={<FileText className="w-4 h-4" />}
+              onClick={() => setConfirmCancelOrderId(order.parcelId)}
+              leftIcon={<Trash2 className="w-3.5 h-3.5" />}
             >
-              Download PDF Receipt
+              Cancel Booking
             </Button>
-          </div>
+          )}
         </div>
       </div>
     </div>

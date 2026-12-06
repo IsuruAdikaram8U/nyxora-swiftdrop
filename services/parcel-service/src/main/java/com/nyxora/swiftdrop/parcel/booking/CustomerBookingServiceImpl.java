@@ -12,6 +12,8 @@ import com.nyxora.swiftdrop.parcel.domain.enums.ParcelStatus;
 import com.nyxora.swiftdrop.parcel.domain.repository.DeliveryZoneRepository;
 import com.nyxora.swiftdrop.parcel.domain.repository.ParcelRepository;
 import com.nyxora.swiftdrop.parcel.domain.repository.ParcelStatusHistoryRepository;
+import com.nyxora.swiftdrop.parcel.exception.ResourceConflictException;
+import com.nyxora.swiftdrop.parcel.exception.ResourceNotFoundException;
 import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteRequest;
 import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteResponse;
 import com.nyxora.swiftdrop.parcel.pricing.PricingEngine;
@@ -20,10 +22,13 @@ import com.nyxora.swiftdrop.common.security.util.PiiMaskingUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.UUID;
 
 /**
@@ -152,6 +157,48 @@ public class CustomerBookingServiceImpl implements CustomerBookingService {
                 .currency("LKR")
                 .createdAt(savedParcel.getCreatedAt() != null ? savedParcel.getCreatedAt() : Instant.now())
                 .build();
+    }
+
+    @Override
+    @Transactional
+    public void cancelParcel(UUID parcelId, UUID requesterUserId, UUID requesterMerchantId,
+                             Collection<? extends GrantedAuthority> authorities) {
+        if (parcelId == null) {
+            throw new IllegalArgumentException("Parcel ID cannot be null.");
+        }
+        if (requesterUserId == null) {
+            throw new IllegalArgumentException("Requester user ID cannot be null.");
+        }
+
+        Parcel parcel = parcelRepository.findById(parcelId)
+                .orElseThrow(() -> new ResourceNotFoundException("Parcel with ID " + parcelId + " was not found."));
+
+        boolean isAdmin = authorities != null && authorities.stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+
+        if (!isAdmin) {
+            boolean isSender = requesterUserId.equals(parcel.getSenderUserId());
+            boolean isMerchant = parcel.getMerchantId() != null
+                    && ((requesterMerchantId != null && requesterMerchantId.equals(parcel.getMerchantId()))
+                        || requesterUserId.equals(parcel.getMerchantId()));
+
+            if (!isSender && !isMerchant) {
+                log.warn("Unauthorized parcel cancellation attempt: user {} does not own parcel {}",
+                        requesterUserId, parcelId);
+                throw new AccessDeniedException("You do not have permission to cancel this parcel booking.");
+            }
+        }
+
+        if (parcel.getCurrentStatus() != ParcelStatus.CREATED || parcel.getAssignedCourierId() != null) {
+            throw new ResourceConflictException(
+                    "Only unassigned bookings in CREATED status can be cancelled. Current status: "
+                            + parcel.getCurrentStatus());
+        }
+
+        parcelStatusHistoryRepository.deleteByParcel_Id(parcelId);
+        parcelRepository.delete(parcel);
+        log.info("Cancelled unassigned CREATED parcel id={}, trackingNumber={}, requestedBy={}",
+                parcelId, parcel.getTrackingNumber(), requesterUserId);
     }
 
     private String normalizeOptional(String value) {

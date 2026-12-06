@@ -158,6 +158,9 @@ export async function getCustomerOrders(
   if (params.status) {
     queryParams.status = params.status;
   }
+  if (params.search?.trim()) {
+    queryParams.search = params.search.trim();
+  }
 
   const response = await api.get<PagedOrderResponse<OrderSummary>>(
     '/api/v1/parcels/customer/orders',
@@ -232,4 +235,14 @@ export async function loadProofImageSource(url?: string | null): Promise<string 
     responseType: 'blob',
   });
   return URL.createObjectURL(response.data as Blob);
+}
+
+/**
+ * Cancels an unassigned parcel booking while it is still in CREATED status.
+ * Calls DELETE /api/v1/parcels/{id}.
+ */
+export async function cancelParcelBooking(parcelId: string): Promise<void> {
+  await api.delete(`/api/v1/parcels/${parcelId}`, {
+    headers: getCustomerAuthHeaders(),
+  });
 }

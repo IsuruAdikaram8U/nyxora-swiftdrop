@@ -4,7 +4,9 @@ import com.nyxora.swiftdrop.parcel.booking.dto.BookingResponse;
 import com.nyxora.swiftdrop.parcel.booking.dto.CustomerBookingRequest;
 import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteRequest;
 import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteResponse;
+import org.springframework.security.core.GrantedAuthority;
 
+import java.util.Collection;
 import java.util.UUID;
 
 /**
@@ -33,5 +35,12 @@ public interface CustomerBookingService {
      * @return confirmed booking details with tracking number and fee
      */
     BookingResponse bookParcel(CustomerBookingRequest request, UUID senderUserId);
+
+    /**
+     * Cancels an unassigned parcel booking while it is still in {@code CREATED} status.
+     * Enforces strict owner/merchant/admin authorization and rejects dispatched parcels with 409 Conflict.
+     */
+    void cancelParcel(UUID parcelId, UUID requesterUserId, UUID requesterMerchantId,
+                      Collection<? extends GrantedAuthority> authorities);
 }
 

@@ -173,6 +173,25 @@ public class CustomerParcelController {
                                 parseOptionalMerchantId(merchantIdHeader), authentication.getAuthorities()));
         }
 
+        /**
+         * Cancels an unassigned parcel booking while still in CREATED status.
+         */
+        @DeleteMapping("/{id}")
+        @PreAuthorize("hasAnyRole('CUSTOMER', 'MERCHANT', 'ADMIN')")
+        @SecurityRequirement(name = "BearerAuth")
+        @Operation(summary = "Cancel a CREATED parcel booking", description = "Allows the parcel owner, owning merchant, or an admin to cancel an unassigned booking before courier dispatch.")
+        public ResponseEntity<Void> cancelParcel(
+                        @PathVariable UUID id,
+                        @Parameter(description = "Authenticated user UUID injected by API Gateway", required = true) @RequestHeader("X-User-Id") UUID requesterUserId,
+                        @Parameter(hidden = true) @RequestHeader(value = MerchantIdentity.HEADER, required = false) String merchantIdHeader,
+                        Authentication authentication) {
+                log.info("Processing parcel cancellation request for parcelId={}, requesterUserId={}", id,
+                                requesterUserId);
+                customerBookingService.cancelParcel(id, requesterUserId, parseOptionalMerchantId(merchantIdHeader),
+                                authentication.getAuthorities());
+                return ResponseEntity.noContent().build();
+        }
+
         private boolean hasRole(Collection<? extends GrantedAuthority> authorities, String role) {
                 return authorities.stream().anyMatch(a -> role.equals(a.getAuthority()));
         }
@@ -189,19 +208,21 @@ public class CustomerParcelController {
         @GetMapping("/customer/orders")
         @PreAuthorize("hasAnyRole('CUSTOMER', 'ADMIN')")
         @SecurityRequirement(name = "BearerAuth")
-        @Operation(summary = "Get paginated order history for customer", description = "Returns paginated list of parcels booked by the authenticated customer, sorted newest first.")
+        @Operation(summary = "Get paginated order history for customer", description = "Returns paginated list of parcels booked by the authenticated customer, sorted newest first, with optional status and search filters.")
         public ResponseEntity<PagedOrderResponse<OrderSummaryDto>> getCustomerOrders(
                         @Parameter(description = "Authenticated customer UUID", required = true) @RequestHeader("X-User-Id") UUID customerUserId,
                         @RequestParam(required = false) ParcelStatus status,
+                        @RequestParam(required = false) String search,
                         @RequestParam(defaultValue = "0") int page,
                         @RequestParam(defaultValue = "10") int size) {
                 int sanitizedPage = Math.max(0, page);
                 int sanitizedSize = Math.max(1, Math.min(size, 50));
-                log.debug("Fetching customer orders: userId={}, status={}, page={}, size={}", customerUserId, status,
-                                sanitizedPage, sanitizedSize);
+                log.debug("Fetching customer orders: userId={}, status={}, searchPresent={}, page={}, size={}",
+                                customerUserId, status, StringUtils.hasText(search), sanitizedPage, sanitizedSize);
                 Pageable pageable = PageRequest.of(sanitizedPage, sanitizedSize,
                                 Sort.by(Sort.Direction.DESC, "createdAt"));
-                return ResponseEntity.ok(parcelHistoryService.getCustomerOrders(customerUserId, status, pageable));
+                return ResponseEntity.ok(
+                                parcelHistoryService.getCustomerOrders(customerUserId, status, search, pageable));
         }
 
         /**

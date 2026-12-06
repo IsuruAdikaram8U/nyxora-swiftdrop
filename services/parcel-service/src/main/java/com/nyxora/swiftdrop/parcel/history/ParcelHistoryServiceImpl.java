@@ -30,17 +30,25 @@ public class ParcelHistoryServiceImpl implements ParcelHistoryService {
 
     @Override
     @Transactional(readOnly = true)
-    public PagedOrderResponse<OrderSummaryDto> getCustomerOrders(UUID customerUserId, ParcelStatus status, Pageable pageable) {
+    public PagedOrderResponse<OrderSummaryDto> getCustomerOrders(
+            UUID customerUserId, ParcelStatus status, String search, Pageable pageable) {
         if (customerUserId == null) {
             throw new IllegalArgumentException("Customer user ID cannot be null.");
         }
 
-        log.debug("Fetching orders for customer {}: status={}, page={}, size={}",
-                customerUserId, status, pageable.getPageNumber(), pageable.getPageSize());
+        String normalizedSearch = (search != null && !search.isBlank()) ? search.trim() : null;
 
-        Page<Parcel> page = (status != null)
-                ? parcelRepository.findBySenderUserIdAndCurrentStatus(customerUserId, status, pageable)
-                : parcelRepository.findBySenderUserId(customerUserId, pageable);
+        log.debug("Fetching orders for customer {}: status={}, searchPresent={}, page={}, size={}",
+                customerUserId, status, normalizedSearch != null, pageable.getPageNumber(), pageable.getPageSize());
+
+        Page<Parcel> page;
+        if (normalizedSearch != null) {
+            page = parcelRepository.searchCustomerOrders(customerUserId, status, normalizedSearch, pageable);
+        } else {
+            page = (status != null)
+                    ? parcelRepository.findBySenderUserIdAndCurrentStatus(customerUserId, status, pageable)
+                    : parcelRepository.findBySenderUserId(customerUserId, pageable);
+        }
 
         List<OrderSummaryDto> content = page.getContent().stream()
                 .map(this::mapToSummaryDto)
