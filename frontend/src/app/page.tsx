@@ -15,6 +15,8 @@ import {
 import { useUserSession } from '@/lib/auth';
 import { useToast } from '@/components/layout/ToastContext';
 import { getTrackingNumberError } from '@/constants/booking';
+import AiDeliveryAssistantWidget from '@/components/AiDeliveryAssistantWidget';
+
 
 export default function HomePage() {
   const user = useUserSession();
