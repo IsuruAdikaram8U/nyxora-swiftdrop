@@ -56,18 +56,15 @@ public class ParcelTrackingTool {
             @ToolParam(description = "The SwiftDrop tracking number (e.g. SD-20261107-7K9P2X or SWIFT-100234)")
             String trackingNumber) {
 
-        // Identity isolation: Obtain caller identity strictly from trusted security context
-        // (gateway headers / verified JWT). Any authenticated role is permitted to track parcels.
+        // Identity isolation: Obtain caller identity strictly from trusted security context when present.
+        // Public tracking-page callers may be unauthenticated; only non-PII operational tracking data is returned.
         UserIdentity caller = UserContextHolder.getContext();
-        if (caller == null || caller.userId() == null || caller.userId().isBlank()) {
-            log.warn("Unauthenticated parcel tracking attempt via AI Assistant");
-            return ParcelTrackingResult.unauthorized(
-                    "Authentication is required to track parcels through the AI Assistant."
-            );
+        if (caller != null && caller.userId() != null && !caller.userId().isBlank()) {
+            log.info("Parcel tracking requested by trusted identity: userId={}, role={}",
+                    caller.userId(), caller.role());
+        } else {
+            log.info("Parcel tracking requested by public (unauthenticated) caller");
         }
-
-        log.info("Parcel tracking requested by trusted identity: userId={}, role={}",
-                caller.userId(), caller.role());
 
         if (trackingNumber == null || trackingNumber.trim().isBlank()) {
             return ParcelTrackingResult.invalidInput("Tracking number must not be empty.");

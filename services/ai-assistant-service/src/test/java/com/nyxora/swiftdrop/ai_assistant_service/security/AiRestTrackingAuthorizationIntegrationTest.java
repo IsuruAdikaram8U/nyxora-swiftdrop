@@ -96,20 +96,26 @@ class AiRestTrackingAuthorizationIntegrationTest {
     }
 
     @Test
-    @DisplayName("REST /api/v1/ai/chat rejects unauthenticated user from tracking")
-    void restChat_unauthenticated_rejectsTracking() throws Exception {
+    @DisplayName("REST /api/v1/ai/chat allows unauthenticated public user to track parcel without JWT")
+    void restChat_unauthenticated_allowsPublicTracking() throws Exception {
+        ParcelTrackingResponseDto trackingDto = new ParcelTrackingResponseDto(
+                "SD-20261107-7K9P2X", "IN_TRANSIT", "WP-COL-01", "Colombo Central",
+                "CP-KAN-01", "Kandy Metro", "K***l P***a", "07*****4567",
+                "No. ***, Kandy Road", new BigDecimal("2.50"), "MEDIUM",
+                Instant.parse("2026-11-07T09:00:00Z"), List.of()
+        );
+        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X")).thenReturn(Optional.of(trackingDto));
         when(aiChatService.chat(any(ChatRequest.class))).thenAnswer(inv -> {
             ParcelTrackingResult result = parcelTrackingTool.getParcelTracking("SD-20261107-7K9P2X");
-            return new ChatResponse(result.status().name(), "conv-2");
+            return new ChatResponse(result.status().name() + ":" + result.trackingNumber(), "conv-2");
         });
 
         mockMvc.perform(post("/api/v1/ai/chat")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new ChatRequest("Track SD-20261107-7K9P2X", "conv-2"))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.reply").value("UNAUTHORIZED"));
+                .andExpect(jsonPath("$.reply").value("SUCCESS:SD-20261107-7K9P2X"));
 
-        verifyNoInteractions(parcelServiceClient);
         assertThat(UserContextHolder.getContext()).isNull();
     }
 
@@ -142,19 +148,19 @@ class AiRestTrackingAuthorizationIntegrationTest {
     }
 
     @Test
-    @DisplayName("REST /api/v1/ai/chat prevents spoofing X-User-Id / X-User-Role without valid X-Gateway-Secret")
-    void restChat_spoofedHeadersWithoutGatewaySecret_rejectsTracking() throws Exception {
+    @DisplayName("REST /api/v1/ai/chat ignores spoofed X-User-Id / X-User-Role without valid X-Gateway-Secret so privileged MERCHANT tier stays blocked")
+    void restChat_spoofedHeadersWithoutGatewaySecret_blocksPrivilegedMerchantTier() throws Exception {
         when(aiChatService.chat(any(ChatRequest.class))).thenAnswer(inv -> {
-            ParcelTrackingResult result = parcelTrackingTool.getParcelTracking("SD-20261107-7K9P2X");
-            return new ChatResponse(result.status().name(), "conv-4");
+            RateQuoteResult quote = rateQuoteTool.calculateRateQuote(2.0, "Colombo", "Kandy", "MEDIUM", "MERCHANT");
+            return new ChatResponse(quote.status().name(), "conv-4");
         });
 
         mockMvc.perform(post("/api/v1/ai/chat")
-                        .header("X-User-Id", "cust-123")
-                        .header("X-User-Role", "ROLE_CUSTOMER")
+                        .header("X-User-Id", "spoofed-merchant")
+                        .header("X-User-Role", "ROLE_MERCHANT")
                         .header("X-Gateway-Secret", "forged-secret")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new ChatRequest("Track SD-20261107-7K9P2X", "conv-4"))))
+                        .content(objectMapper.writeValueAsString(new ChatRequest("Merchant quote Colombo to Kandy", "conv-4"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reply").value("UNAUTHORIZED"));
 

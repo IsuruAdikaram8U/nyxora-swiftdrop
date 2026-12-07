@@ -29,6 +29,7 @@ public class RouteValidator {
             "/api/v1/parcels/track",
             "/api/v1/parcels/proofs",
             "/api/v1/public/zones",
+            "/api/v1/ai/chat",
             "/api/v1/webhooks/demo-receiver",
             "/ws-swiftdrop",
             "/api/v1/parcels/quote",
