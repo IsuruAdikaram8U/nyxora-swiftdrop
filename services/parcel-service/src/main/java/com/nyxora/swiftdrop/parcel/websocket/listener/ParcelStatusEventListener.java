@@ -3,6 +3,7 @@ package com.nyxora.swiftdrop.parcel.websocket.listener;
 import com.nyxora.swiftdrop.common.security.util.PiiMaskingUtil;
 import com.nyxora.swiftdrop.parcel.websocket.broadcaster.ParcelWebSocketBroadcaster;
 import com.nyxora.swiftdrop.parcel.websocket.dto.ParcelTrackingUpdateDTO;
+import com.nyxora.swiftdrop.parcel.websocket.dto.PortalParcelUpdateDTO;
 import com.nyxora.swiftdrop.parcel.websocket.event.ParcelStatusChangedLocalEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -17,20 +18,23 @@ import java.time.Instant;
  *
  * Enforces transactional consistency:
  * Listens for {@link ParcelStatusChangedLocalEvent} strictly during
- * {@link TransactionPhase#AFTER_COMMIT}. If the courier status update
- * database transaction encounters an error or rolls back, this listener
- * is never executed, guaranteeing zero phantom WebSocket broadcasts.
+ * {@link TransactionPhase#AFTER_COMMIT}. If the database transaction
+ * encounters an error or rolls back, this listener is never executed,
+ * guaranteeing zero phantom WebSocket broadcasts.
  */
 @Component
 @Slf4j
 @RequiredArgsConstructor
 public class ParcelStatusEventListener {
 
+    private static final String DEFAULT_EVENT_TYPE = "PARCEL_STATUS_UPDATED";
+
     private final ParcelWebSocketBroadcaster broadcaster;
 
     /**
-     * Handles post-commit status changes by transforming internal events into
-     * privacy-safe tracking update DTOs and dispatching via the WebSocket broadcaster.
+     * Handles post-commit status changes by transforming internal events into:
+     * 1. A privacy-safe {@link ParcelTrackingUpdateDTO} for public/customer tracking topics.
+     * 2. A PII-free {@link PortalParcelUpdateDTO} for Admin, Courier, and Merchant live dashboards.
      *
      * @param event The parcel status changed local domain event
      */
@@ -46,17 +50,34 @@ public class ParcelStatusEventListener {
             return;
         }
 
+        Instant resolvedTimestamp = event.timestamp() != null ? event.timestamp() : Instant.now();
+        String currentStatus = event.newStatus() != null ? event.newStatus().name() : null;
+        String previousStatus = event.previousStatus() != null ? event.previousStatus().name() : null;
+        String eventType = (event.eventType() != null && !event.eventType().isBlank())
+                ? event.eventType()
+                : DEFAULT_EVENT_TYPE;
+
         String maskedRecipient = maskRecipientName(event.recipientName());
 
         ParcelTrackingUpdateDTO updateDTO = ParcelTrackingUpdateDTO.builder()
                 .trackingNumber(event.trackingNumber())
-                .currentStatus(event.newStatus() != null ? event.newStatus().name() : null)
+                .currentStatus(currentStatus)
                 .statusDescription(event.statusDescription())
                 .currentZone(event.currentZone())
                 .recipientNameMasked(maskedRecipient)
                 .deliveryNote(event.deliveryNote())
                 .proofPhotoUrl(event.proofPhotoUrl())
-                .timestamp(event.timestamp() != null ? event.timestamp() : Instant.now())
+                .timestamp(resolvedTimestamp)
+                .build();
+
+        PortalParcelUpdateDTO portalUpdateDTO = PortalParcelUpdateDTO.builder()
+                .eventType(eventType)
+                .parcelId(event.parcelId())
+                .trackingNumber(event.trackingNumber())
+                .previousStatus(previousStatus)
+                .currentStatus(currentStatus)
+                .currentZone(event.currentZone())
+                .timestamp(resolvedTimestamp)
                 .build();
 
         log.info("Database transaction committed. Broadcasting live tracking update: trackingNumber='{}', status='{}'",
@@ -64,6 +85,7 @@ public class ParcelStatusEventListener {
                 event.newStatus());
 
         broadcaster.broadcastStatusUpdate(updateDTO);
+        broadcaster.broadcastPortalUpdate(portalUpdateDTO, event.assignedCourierId(), event.merchantId());
     }
 
     /**
@@ -80,4 +102,3 @@ public class ParcelStatusEventListener {
         return PiiMaskingUtil.maskName(fullName);
     }
 }
-
