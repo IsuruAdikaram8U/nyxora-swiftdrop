@@ -222,7 +222,7 @@ class RateQuoteToolTest {
         RateQuoteResult result = rateQuoteTool.calculateRateQuote(5.0, "Colombo", "Kandy", "LARGE");
 
         assertThat(result.status()).isEqualTo(ToolResultStatus.INVALID_INPUT);
-        assertThat(result.message()).contains("cannot currently be quoted. No pricing rule exists");
+        assertThat(result.message()).contains("cannot calculate a delivery quote between");
     }
 
     @Test

@@ -79,7 +79,7 @@ public class ParcelTrackingTool {
         // Live downstream parcel service integration
         if (parcelServiceClient == null) {
             return ParcelTrackingResult.unavailable(
-                    "Live SwiftDrop parcel tracking service is currently synchronizing with the warehouse network and is temporarily unavailable."
+                    "Parcel tracking is temporarily unavailable right now. Please try again in a moment."
             );
         }
 
@@ -90,13 +90,13 @@ public class ParcelTrackingTool {
             log.error("Failed to connect to parcel service for tracking number {}: {}",
                     PiiMaskingUtil.maskText(normalized), PiiMaskingUtil.maskText(ex.getMessage()));
             return ParcelTrackingResult.unavailable(
-                    "Live SwiftDrop parcel tracking service is currently synchronizing with the warehouse network and is temporarily unavailable."
+                    "Parcel tracking is temporarily unavailable right now. Please try again in a moment."
             );
         }
 
         if (trackingOpt.isEmpty()) {
             return ParcelTrackingResult.invalidInput(
-                    "Parcel with tracking number '" + normalized + "' was not found.");
+                    "Parcel with tracking number '" + normalized + "' was not found. Please double-check the number and try again.");
         }
 
         ParcelTrackingResponseDto parcel = trackingOpt.get();

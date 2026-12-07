@@ -57,7 +57,7 @@ public class DeliveryZoneResolver {
         } catch (RestClientException ex) {
             log.error("Zone lookup failed due to downstream Parcel Service error: {}",
                     PiiMaskingUtil.maskText(ex.getMessage()));
-            return ZoneResolutionResult.unavailable("Live SwiftDrop delivery zone lookup service is temporarily unavailable.");
+            return ZoneResolutionResult.unavailable("Delivery location lookup is temporarily unavailable right now. Please try again shortly.");
         }
 
         if (zones.isEmpty()) {
