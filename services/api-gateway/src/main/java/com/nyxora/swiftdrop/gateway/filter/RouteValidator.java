@@ -27,6 +27,7 @@ public class RouteValidator {
             "/api/v1/auth/facebook",
             "/api/v1/parcels/quote",
             "/api/v1/parcels/track",
+            "/api/v1/parcels/proofs",
             "/api/v1/public/zones",
             "/api/v1/webhooks/demo-receiver",
             "/ws-swiftdrop",

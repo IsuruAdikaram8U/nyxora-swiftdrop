@@ -32,9 +32,6 @@ export default function OrderHistoryHeader({
                 {totalElements} {totalElements === 1 ? 'Shipment' : 'Shipments'}
               </span>
             </div>
-            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-              Track real-time delivery lifecycle, review billing summaries, and download official receipts.
-            </p>
           </div>
         </div>
       </div>

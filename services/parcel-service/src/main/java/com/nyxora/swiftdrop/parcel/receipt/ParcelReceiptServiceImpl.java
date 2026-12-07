@@ -27,7 +27,8 @@ public class ParcelReceiptServiceImpl implements ParcelReceiptService {
 
     @Override
     @Transactional(readOnly = true)
-    public byte[] generateReceiptPdf(UUID parcelId, UUID requesterUserId, Collection<? extends GrantedAuthority> authorities) {
+    public byte[] generateReceiptPdf(UUID parcelId, UUID requesterUserId, UUID requesterMerchantId,
+                                     Collection<? extends GrantedAuthority> authorities) {
         if (parcelId == null) {
             throw new IllegalArgumentException("Parcel ID cannot be null.");
         }
@@ -35,7 +36,8 @@ public class ParcelReceiptServiceImpl implements ParcelReceiptService {
             throw new IllegalArgumentException("Requester user ID cannot be null.");
         }
 
-        log.debug("Verifying access for receipt download: parcelId={}, requesterUserId={}", parcelId, requesterUserId);
+        log.debug("Verifying access for receipt download: parcelId={}, requesterUserId={}, requesterMerchantId={}",
+                parcelId, requesterUserId, requesterMerchantId);
 
         Parcel parcel = parcelRepository.findById(parcelId)
                 .orElseThrow(() -> new ResourceNotFoundException("Parcel with ID " + parcelId + " was not found."));
@@ -46,7 +48,9 @@ public class ParcelReceiptServiceImpl implements ParcelReceiptService {
 
         if (!isAdmin) {
             boolean isSender = requesterUserId.equals(parcel.getSenderUserId());
-            boolean isMerchant = parcel.getMerchantId() != null && requesterUserId.equals(parcel.getMerchantId());
+            boolean isMerchant = parcel.getMerchantId() != null
+                    && ((requesterMerchantId != null && requesterMerchantId.equals(parcel.getMerchantId()))
+                        || requesterUserId.equals(parcel.getMerchantId()));
 
             if (!isSender && !isMerchant) {
                 log.warn("Unauthorized receipt download attempt: User {} is neither the sender {} nor merchant of parcel {}",

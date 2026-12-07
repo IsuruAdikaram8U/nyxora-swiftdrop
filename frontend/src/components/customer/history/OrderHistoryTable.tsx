@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
 import {
   Copy,
   ArrowRight,
@@ -63,9 +64,13 @@ export default function OrderHistoryTable({
                     {/* Tracking Number */}
                     <td className="py-4 pl-6 pr-4 whitespace-nowrap">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
+                        <Link
+                          href={`/customer/track?code=${encodeURIComponent(order.trackingNumber)}`}
+                          className="font-mono font-bold text-slate-900 hover:text-blue-600 group-hover:text-blue-600 transition-colors hover:underline"
+                          title="Track live shipment"
+                        >
                           {order.trackingNumber}
-                        </span>
+                        </Link>
                         <button
                           type="button"
                           onClick={() => onCopyTracking(order.trackingNumber)}
@@ -175,9 +180,12 @@ export default function OrderHistoryTable({
               {/* Card Header: Tracking & Status */}
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
-                  <span className="font-mono text-xs font-bold text-slate-900">
+                  <Link
+                    href={`/customer/track?code=${encodeURIComponent(order.trackingNumber)}`}
+                    className="font-mono text-xs font-bold text-slate-900 hover:text-blue-600 hover:underline"
+                  >
                     {order.trackingNumber}
-                  </span>
+                  </Link>
                   <button
                     type="button"
                     onClick={() => onCopyTracking(order.trackingNumber)}

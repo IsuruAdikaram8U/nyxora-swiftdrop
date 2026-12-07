@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import {
   X,
   Copy,
@@ -12,9 +13,12 @@ import {
   Phone,
   ArrowRight,
   ShieldCheck,
+  Navigation,
+  Trash2,
 } from 'lucide-react';
 import { OrderSummary } from '@/types/order';
 import OrderHistoryStatusBadge from './OrderHistoryStatusBadge';
+import DeliveryProofPanel from './DeliveryProofPanel';
 import Button from '@/components/ui/Button';
 
 interface OrderDetailModalProps {
@@ -23,6 +27,8 @@ interface OrderDetailModalProps {
   onCopyTracking: (tracking: string) => void;
   onDownloadReceipt: (order: OrderSummary) => void;
   isDownloadingReceipt: boolean;
+  onCancelOrder?: (order: OrderSummary) => Promise<boolean>;
+  isCancellingOrder?: boolean;
 }
 
 export default function OrderDetailModal({
@@ -31,7 +37,15 @@ export default function OrderDetailModal({
   onCopyTracking,
   onDownloadReceipt,
   isDownloadingReceipt,
+  onCancelOrder,
+  isCancellingOrder = false,
 }: OrderDetailModalProps) {
+  const [expandedHubOrderId, setExpandedHubOrderId] = useState<string | null>(null);
+  const [confirmCancelOrderId, setConfirmCancelOrderId] = useState<string | null>(null);
+  const showHubAddresses = Boolean(order && expandedHubOrderId === order.parcelId);
+  const isConfirmingCancel = Boolean(order && confirmCancelOrderId === order.parcelId);
+  const canCancel = Boolean(order && order.currentStatus === 'CREATED' && onCancelOrder);
+
   // Close on Escape key press
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -65,7 +79,7 @@ export default function OrderDetailModal({
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-2xl border border-slate-200/90 shadow-2xl max-w-lg w-full overflow-hidden flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl border border-slate-200/90 shadow-2xl max-w-xl w-full overflow-hidden flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -141,6 +155,45 @@ export default function OrderDetailModal({
                   {order.dropoffAddress || 'No dropoff address recorded.'}
                 </span>
               </div>
+
+              {(order.originHubLocation || order.destinationHubLocation) && (
+                <div className="pt-2 border-t border-slate-200/60">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedHubOrderId((current) =>
+                        current === order.parcelId ? null : order.parcelId
+                      )
+                    }
+                    aria-expanded={showHubAddresses}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-700 transition-colors cursor-pointer"
+                  >
+                    <MapPin className="w-3 h-3" aria-hidden="true" />
+                    <span>{showHubAddresses ? 'Hide hub addresses' : 'View hub addresses'}</span>
+                  </button>
+
+                  {showHubAddresses && (
+                    <dl className="mt-2 space-y-2 text-xs">
+                      {order.originHubLocation && (
+                        <div>
+                          <dt className="text-[10px] text-slate-400">
+                            {order.originZoneName || 'Origin Hub'}
+                          </dt>
+                          <dd className="text-slate-700">{order.originHubLocation}</dd>
+                        </div>
+                      )}
+                      {order.destinationHubLocation && (
+                        <div>
+                          <dt className="text-[10px] text-slate-400">
+                            {order.destinationZoneName || 'Destination Hub'}
+                          </dt>
+                          <dd className="text-slate-700">{order.destinationHubLocation}</dd>
+                        </div>
+                      )}
+                    </dl>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -205,13 +258,50 @@ export default function OrderDetailModal({
               </div>
             </div>
           </div>
+
+          {order.currentStatus === 'DELIVERED' && (
+            <DeliveryProofPanel key={order.parcelId} parcelId={order.parcelId} />
+          )}
+
+          {canCancel && isConfirmingCancel && (
+            <div className="rounded-xl bg-rose-50 border border-rose-200 p-3.5 space-y-2.5">
+              <p className="text-xs font-semibold text-rose-900">
+                Cancel booking <span className="font-mono">{order.trackingNumber}</span>?
+              </p>
+              <p className="text-[11px] text-rose-700 leading-relaxed">
+                This permanently removes the unassigned booking before courier pickup.
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={isCancellingOrder}
+                  onClick={() => setConfirmCancelOrderId(null)}
+                >
+                  Keep
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  loading={isCancellingOrder}
+                  onClick={() => void onCancelOrder?.(order)}
+                >
+                  Confirm Cancel
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer Actions */}
-        <div className="flex items-center justify-between px-6 py-4 border-t border-slate-100 bg-slate-50/50">
-          <Button variant="secondary" size="sm" onClick={onClose}>
-            Close
-          </Button>
+        <div className="flex flex-wrap items-center justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50/50">
+          <Link
+            href={`/customer/track?code=${encodeURIComponent(order.trackingNumber)}`}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+          >
+            <Navigation className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Track Live</span>
+          </Link>
 
           <Button
             variant="primary"
@@ -222,6 +312,17 @@ export default function OrderDetailModal({
           >
             Download PDF Receipt
           </Button>
+
+          {canCancel && !isConfirmingCancel && (
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => setConfirmCancelOrderId(order.parcelId)}
+              leftIcon={<Trash2 className="w-3.5 h-3.5" />}
+            >
+              Cancel Booking
+            </Button>
+          )}
         </div>
       </div>
     </div>

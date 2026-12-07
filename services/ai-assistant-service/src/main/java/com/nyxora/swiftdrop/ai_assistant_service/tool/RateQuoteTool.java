@@ -1,5 +1,6 @@
 package com.nyxora.swiftdrop.ai_assistant_service.tool;
 
+import com.nyxora.swiftdrop.common.security.util.PiiMaskingUtil;
 import com.nyxora.swiftdrop.ai_assistant_service.client.ParcelServiceClient;
 import com.nyxora.swiftdrop.ai_assistant_service.dto.quote.ParcelQuoteRequest;
 import com.nyxora.swiftdrop.ai_assistant_service.dto.quote.ParcelQuoteResponse;
@@ -69,7 +70,8 @@ public class RateQuoteTool {
             String tier) {
 
         log.info("Executing calculate_rate_quote for weight: {}, origin: {}, destination: {}, size: {}, tier: {}",
-                parcelWeight, originCity, destinationCity, parcelSize, tier);
+                parcelWeight, PiiMaskingUtil.maskAddress(originCity),
+                PiiMaskingUtil.maskAddress(destinationCity), parcelSize, tier);
 
         // 1. Validate parcel weight
         if (parcelWeight == null || parcelWeight <= 0) {
@@ -106,7 +108,7 @@ public class RateQuoteTool {
         // 4. Ensure dependencies are wired
         if (deliveryZoneResolver == null || parcelServiceClient == null) {
             return RateQuoteResult.unavailable(
-                    "Live SwiftDrop pricing engine is currently synchronizing tariff tables and is temporarily unavailable."
+                    "Delivery rate estimates are temporarily unavailable right now. Please try again in a moment."
             );
         }
 
@@ -126,7 +128,7 @@ public class RateQuoteTool {
                 );
             }
             case UNAVAILABLE -> {
-                return RateQuoteResult.unavailable("Live SwiftDrop delivery zone lookup service is temporarily unavailable.");
+                return RateQuoteResult.unavailable("Delivery location lookup is temporarily unavailable right now. Please try again shortly.");
             }
             case RESOLVED -> {
                 // proceed
@@ -149,7 +151,7 @@ public class RateQuoteTool {
                 );
             }
             case UNAVAILABLE -> {
-                return RateQuoteResult.unavailable("Live SwiftDrop delivery zone lookup service is temporarily unavailable.");
+                return RateQuoteResult.unavailable("Delivery location lookup is temporarily unavailable right now. Please try again shortly.");
             }
             case RESOLVED -> {
                 // proceed
@@ -169,20 +171,21 @@ public class RateQuoteTool {
         try {
             quoteResponse = parcelServiceClient.calculateQuote(quoteRequest);
         } catch (RestClientResponseException ex) {
-            log.warn("Parcel quotation returned status {}: {}", ex.getStatusCode(), ex.getResponseBodyAsString());
+            log.warn("Parcel quotation returned status {}", ex.getStatusCode());
             if (ex.getStatusCode().value() == 400) {
                 return RateQuoteResult.invalidInput(
-                        "This delivery route between " + originRes.matchedZone().zoneName() + " and "
-                                + destRes.matchedZone().zoneName() + " cannot currently be quoted. No pricing rule exists for this combination."
+                        "We cannot calculate a delivery quote between " + originRes.matchedZone().zoneName() + " and "
+                                + destRes.matchedZone().zoneName() + " right now because this route is not currently covered."
                 );
             }
             return RateQuoteResult.unavailable(
-                    "Live SwiftDrop pricing engine is currently synchronizing tariff tables and is temporarily unavailable."
+                    "Delivery rate estimates are temporarily unavailable right now. Please try again in a moment."
             );
         } catch (RestClientException ex) {
-            log.error("Failed to connect to Parcel Service quotation API: {}", ex.getMessage(), ex);
+            log.error("Failed to connect to Parcel Service quotation API: {}",
+                    PiiMaskingUtil.maskText(ex.getMessage()));
             return RateQuoteResult.unavailable(
-                    "Live SwiftDrop pricing engine is currently synchronizing tariff tables and is temporarily unavailable."
+                    "Delivery rate estimates are temporarily unavailable right now. Please try again in a moment."
             );
         }
 

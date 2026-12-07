@@ -4,6 +4,7 @@ import com.nyxora.swiftdrop.parcel.booking.config.RabbitMqConfig;
 import com.nyxora.swiftdrop.parcel.booking.dto.BookingResponse;
 import com.nyxora.swiftdrop.parcel.booking.dto.CustomerBookingRequest;
 import com.nyxora.swiftdrop.parcel.booking.event.ParcelCreatedEvent;
+import com.nyxora.swiftdrop.parcel.courier.event.ParcelStatusUpdatedEvent;
 import com.nyxora.swiftdrop.parcel.domain.entity.DeliveryZone;
 import com.nyxora.swiftdrop.parcel.domain.entity.Parcel;
 import com.nyxora.swiftdrop.parcel.domain.entity.ParcelStatusHistory;
@@ -11,17 +12,23 @@ import com.nyxora.swiftdrop.parcel.domain.enums.ParcelStatus;
 import com.nyxora.swiftdrop.parcel.domain.repository.DeliveryZoneRepository;
 import com.nyxora.swiftdrop.parcel.domain.repository.ParcelRepository;
 import com.nyxora.swiftdrop.parcel.domain.repository.ParcelStatusHistoryRepository;
+import com.nyxora.swiftdrop.parcel.exception.ResourceConflictException;
+import com.nyxora.swiftdrop.parcel.exception.ResourceNotFoundException;
 import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteRequest;
 import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteResponse;
 import com.nyxora.swiftdrop.parcel.pricing.PricingEngine;
 import com.nyxora.swiftdrop.parcel.pricing.QuoteTier;
+import com.nyxora.swiftdrop.common.security.util.PiiMaskingUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.UUID;
 
 /**
@@ -105,6 +112,7 @@ public class CustomerBookingServiceImpl implements CustomerBookingService {
                 .weightKg(request.getWeightKg())
                 .parcelSize(request.getParcelSize())
                 .estimatedFee(quote.getTotalFee())
+                .discountAmount(quote.getDiscountAmount())
                 .currentStatus(ParcelStatus.CREATED)
                 .build();
 
@@ -151,6 +159,48 @@ public class CustomerBookingServiceImpl implements CustomerBookingService {
                 .build();
     }
 
+    @Override
+    @Transactional
+    public void cancelParcel(UUID parcelId, UUID requesterUserId, UUID requesterMerchantId,
+                             Collection<? extends GrantedAuthority> authorities) {
+        if (parcelId == null) {
+            throw new IllegalArgumentException("Parcel ID cannot be null.");
+        }
+        if (requesterUserId == null) {
+            throw new IllegalArgumentException("Requester user ID cannot be null.");
+        }
+
+        Parcel parcel = parcelRepository.findById(parcelId)
+                .orElseThrow(() -> new ResourceNotFoundException("Parcel with ID " + parcelId + " was not found."));
+
+        boolean isAdmin = authorities != null && authorities.stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+
+        if (!isAdmin) {
+            boolean isSender = requesterUserId.equals(parcel.getSenderUserId());
+            boolean isMerchant = parcel.getMerchantId() != null
+                    && ((requesterMerchantId != null && requesterMerchantId.equals(parcel.getMerchantId()))
+                        || requesterUserId.equals(parcel.getMerchantId()));
+
+            if (!isSender && !isMerchant) {
+                log.warn("Unauthorized parcel cancellation attempt: user {} does not own parcel {}",
+                        requesterUserId, parcelId);
+                throw new AccessDeniedException("You do not have permission to cancel this parcel booking.");
+            }
+        }
+
+        if (parcel.getCurrentStatus() != ParcelStatus.CREATED || parcel.getAssignedCourierId() != null) {
+            throw new ResourceConflictException(
+                    "Only unassigned bookings in CREATED status can be cancelled. Current status: "
+                            + parcel.getCurrentStatus());
+        }
+
+        parcelStatusHistoryRepository.deleteByParcel_Id(parcelId);
+        parcelRepository.delete(parcel);
+        log.info("Cancelled unassigned CREATED parcel id={}, trackingNumber={}, requestedBy={}",
+                parcelId, parcel.getTrackingNumber(), requesterUserId);
+    }
+
     private String normalizeOptional(String value) {
         if (value == null || value.isBlank()) {
             return null;
@@ -184,10 +234,34 @@ public class CustomerBookingServiceImpl implements CustomerBookingService {
                     RabbitMqConfig.ROUTING_KEY_PARCEL_CREATED,
                     event
             );
+
+            ParcelStatusUpdatedEvent topicEvent = ParcelStatusUpdatedEvent.builder()
+                    .eventId(UUID.randomUUID())
+                    .eventType("PARCEL_CREATED")
+                    .parcelId(parcel.getId())
+                    .trackingNumber(parcel.getTrackingNumber())
+                    .previousStatus(null)
+                    .currentStatus(ParcelStatus.CREATED.name())
+                    .status(ParcelStatus.CREATED.name())
+                    .merchantId(parcel.getMerchantId())
+                    .senderUserId(parcel.getSenderUserId())
+                    .senderEmail(parcel.getSenderEmail())
+                    .recipientName(parcel.getRecipientName())
+                    .recipientEmail(parcel.getRecipientEmail())
+                    .recipientPhone(parcel.getRecipientPhone())
+                    .deliveryNote("Parcel delivery booking initiated by customer.")
+                    .timestamp(parcel.getCreatedAt() != null ? parcel.getCreatedAt() : Instant.now())
+                    .build();
+
+            rabbitTemplate.convertAndSend(
+                    RabbitMqConfig.SWIFTDROP_EVENTS_TOPIC,
+                    RabbitMqConfig.ROUTING_KEY_PARCEL_CREATED,
+                    topicEvent
+            );
             log.debug("Published parcel.created domain event to RabbitMQ for trackingNumber={}", parcel.getTrackingNumber());
         } catch (Exception ex) {
             log.warn("Non-fatal: Failed to publish parcel.created event to RabbitMQ (broker may be unreachable): {}",
-                    ex.getMessage());
+                    PiiMaskingUtil.maskText(ex.getMessage()));
         }
     }
 }

@@ -51,11 +51,10 @@ export default function Step2ParcelSpecs({
                 key={w}
                 type="button"
                 onClick={() => onChange({ weightKg: w })}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                  formData.weightKg === w
-                    ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${formData.weightKg === w
+                  ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
               >
                 {w.toFixed(1)} kg
               </button>
@@ -89,11 +88,8 @@ export default function Step2ParcelSpecs({
         {/* ================================================================= */}
         <div>
           <label className="block text-sm font-bold text-slate-900 mb-1">
-            Parcel Size Classification
+            Parcel Size
           </label>
-          <p className="text-xs text-slate-500 mb-4">
-            Select the dimensional tier closest to your package dimensions.
-          </p>
 
           <div
             className="grid grid-cols-1 md:grid-cols-3 gap-4"
@@ -119,11 +115,8 @@ export default function Step2ParcelSpecs({
         {/* ================================================================= */}
         <div>
           <label className="block text-sm font-bold text-slate-900 mb-1">
-            Delivery Speed & Service Tier
+            Delivery Type
           </label>
-          <p className="text-xs text-slate-500 mb-4">
-            Choose your transit urgency. Express parcels receive priority fleet allocation.
-          </p>
 
           <div
             className="grid grid-cols-1 md:grid-cols-2 gap-4"
@@ -148,9 +141,8 @@ export default function Step2ParcelSpecs({
                 }
                 footer={
                   <div
-                    className={`flex items-center gap-1.5 text-xs font-semibold ${
-                      formData.deliveryTier === tier.id ? 'text-blue-700' : 'text-slate-500'
-                    }`}
+                    className={`flex items-center gap-1.5 text-xs font-semibold ${formData.deliveryTier === tier.id ? 'text-blue-700' : 'text-slate-500'
+                      }`}
                   >
                     <Clock className="w-3.5 h-3.5" />
                     <span>{tier.transitTime}</span>

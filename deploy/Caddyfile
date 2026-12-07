@@ -1,0 +1,17 @@
+# SwiftDrop public entry point.
+# SITE_ADDRESS=":80"  -> plain http on the server's IP
+# SITE_ADDRESS="swiftdrop.example.org" -> Caddy gets and renews an HTTPS certificate automatically
+{$SITE_ADDRESS} {
+	encode gzip
+
+	# Backend: REST API, STOMP/WebSocket tracking and the gateway health check
+	@backend path /api/* /ws-swiftdrop /ws-swiftdrop/* /actuator/*
+	handle @backend {
+		reverse_proxy api-gateway:8080
+	}
+
+	# Everything else is the Next.js frontend
+	handle {
+		reverse_proxy frontend:3000
+	}
+}

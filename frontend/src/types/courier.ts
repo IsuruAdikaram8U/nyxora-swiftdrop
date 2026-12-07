@@ -24,6 +24,21 @@ export type DeliveryFailureReason =
   | 'WEATHER_OR_ROAD_BLOCK'
   | 'OTHER';
 
+const FAILURE_REASON_LABELS: Record<string, string> = {
+  RECIPIENT_UNAVAILABLE: 'Recipient Not Available at Doorstep',
+  INCORRECT_ADDRESS: 'Address Incorrect or Unreachable',
+  CUSTOMER_REJECTED: 'Recipient Refused to Accept Parcel',
+  SECURITY_ACCESS_RESTRICTED: 'Gated Community / Security Denied Entry',
+  DAMAGED_PARCEL: 'Parcel Damaged in Transit',
+  WEATHER_OR_ROAD_BLOCK: 'Roadblock / Severe Weather Conditions',
+  OTHER: 'Other Reason',
+};
+
+export function formatFailureReason(reason?: string | null): string {
+  if (!reason) return '';
+  return FAILURE_REASON_LABELS[reason] ?? reason.replace(/_/g, ' ');
+}
+
 export interface CourierParcelCard {
   id: string;
   trackingNumber: string;
@@ -40,6 +55,8 @@ export interface CourierParcelCard {
   parcelSize: ParcelSize;
   estimatedFee: number;
   failureCount: number;
+  lastFailureReason?: string | null;
+  lastFailureNote?: string | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -75,6 +92,14 @@ export interface ProofUploadResponse {
   filename: string;
   proofPhotoUrl: string;
   uploadedAt: string;
+}
+
+export interface PresignedProofResponse {
+  parcelId: string;
+  filename: string;
+  uploadUrl: string;
+  publicFileUrl: string;
+  expiresAt: string;
 }
 
 export interface CourierDeliveryHistoryItem {

@@ -10,6 +10,7 @@ export interface PhoneInputProps {
   onChange: (value: string) => void;
   placeholder?: string;
   helperText?: string;
+  leftIcon?: React.ReactNode;
   disabled?: boolean;
 }
 
@@ -21,6 +22,7 @@ export default function PhoneInput({
   onChange,
   placeholder = '07XXXXXXXX',
   helperText = 'Must be 10 digits starting with 07.',
+  leftIcon,
   disabled = false,
 }: PhoneInputProps) {
   const isValid = useMemo(() => SRI_LANKAN_PHONE_REGEX.test(value.trim()), [value]);
@@ -41,32 +43,39 @@ export default function PhoneInput({
         </label>
       )}
 
-      <div className="relative">
-        <input
-          id={id}
-          type="tel"
-          disabled={disabled}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder}
-          maxLength={12}
-          className={`w-full px-3.5 py-2.5 rounded-xl border text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 transition-all disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed ${stateClasses}`}
-        />
+        <div className="relative flex items-center">
+          {leftIcon && (
+            <div className="absolute left-3.5 pointer-events-none text-slate-400">
+              {leftIcon}
+            </div>
+          )}
 
-        <div className="absolute right-3 top-3 pointer-events-none">
-          {hasValue &&
-            (isValid ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-500" aria-label="Valid phone number" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-rose-500" aria-label="Invalid phone number" />
-            ))}
+          <input
+            id={id}
+            type="tel"
+            disabled={disabled}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder={placeholder}
+            maxLength={12}
+            className={`w-full py-2.5 rounded-xl border text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 transition-all disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed ${leftIcon ? 'pl-10' : 'pl-3.5'
+              } pr-9 ${stateClasses}`}
+          />
+
+            <div className="absolute right-3 pointer-events-none">
+              {hasValue &&
+                (isValid ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500" aria-label="Valid phone number" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-rose-500" aria-label="Invalid phone number" />
+                ))}
+            </div>
+          </div>
+
+          {helperText && (
+            <p className="text-[11px] text-slate-400">{helperText}</p>
+          )}
         </div>
-      </div>
-
-      {helperText && (
-        <p className="text-[11px] text-slate-400">{helperText}</p>
-      )}
-    </div>
-  );
+        );
 }
 

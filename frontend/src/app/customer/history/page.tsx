@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { AlertCircle, RefreshCw } from 'lucide-react';
 import AppShell from '@/components/layout/AppShell';
 import { useCustomerOrders } from '@/hooks/useCustomerOrders';
 import {
@@ -26,7 +27,9 @@ export default function CustomerHistoryPage() {
     searchQuery,
     debouncedSearch,
     loading,
+    error,
     receiptLoadingMap,
+    cancellingOrderId,
     selectedOrder,
     setPage,
     setPageSize,
@@ -36,6 +39,7 @@ export default function CustomerHistoryPage() {
     refetchOrders,
     copyTrackingNumber,
     downloadReceipt,
+    cancelOrder,
     openOrderDetail,
     closeOrderDetail,
   } = useCustomerOrders();
@@ -72,6 +76,26 @@ export default function CustomerHistoryPage() {
         {/* Main Content Area */}
         {loading ? (
           <OrderHistorySkeleton />
+        ) : error && orders.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-rose-200 p-8 text-center shadow-2xs space-y-4">
+            <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+              <AlertCircle className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Unable to load shipment history
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">{error}</p>
+            </div>
+            <button
+              type="button"
+              onClick={refetchOrders}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Retry</span>
+            </button>
+          </div>
         ) : orders.length === 0 ? (
           <OrderHistoryEmptyState
             isFiltered={isFiltered}
@@ -107,6 +131,10 @@ export default function CustomerHistoryPage() {
           onDownloadReceipt={downloadReceipt}
           isDownloadingReceipt={
             !!selectedOrder && !!receiptLoadingMap[selectedOrder.parcelId]
+          }
+          onCancelOrder={cancelOrder}
+          isCancellingOrder={
+            !!selectedOrder && cancellingOrderId === selectedOrder.parcelId
           }
         />
       </div>

@@ -158,5 +158,44 @@ class ParcelReceiptServiceTest {
         assertThat(result).isEqualTo(mockPdfBytes);
         verify(pdfReceiptGenerator, times(1)).generateReceipt(parcel);
     }
+
+    @Test
+    @DisplayName("generateReceiptPdf succeeds when requesterUserId differs from parcel merchantId but requesterMerchantId matches")
+    void generateReceiptPdf_authorizedByMerchantEntityId_success() {
+        UUID merchantUserId = UUID.randomUUID();
+        UUID merchantEntityId = UUID.randomUUID();
+        parcel.setMerchantId(merchantEntityId);
+
+        when(parcelRepository.findById(parcelId)).thenReturn(Optional.of(parcel));
+        when(pdfReceiptGenerator.generateReceipt(parcel)).thenReturn(mockPdfBytes);
+
+        byte[] result = receiptService.generateReceiptPdf(
+                parcelId,
+                merchantUserId,
+                merchantEntityId,
+                List.of(new SimpleGrantedAuthority("ROLE_MERCHANT"))
+        );
+
+        assertThat(result).isEqualTo(mockPdfBytes);
+        verify(pdfReceiptGenerator, times(1)).generateReceipt(parcel);
+    }
+
+    @Test
+    @DisplayName("generateReceiptPdf throws AccessDeniedException when requesterMerchantId does not match parcel merchantId")
+    void generateReceiptPdf_mismatchedMerchantEntityId_throwsAccessDenied() {
+        UUID merchantUserId = UUID.randomUUID();
+        parcel.setMerchantId(UUID.randomUUID());
+
+        when(parcelRepository.findById(parcelId)).thenReturn(Optional.of(parcel));
+
+        assertThatThrownBy(() -> receiptService.generateReceiptPdf(
+                parcelId,
+                merchantUserId,
+                UUID.randomUUID(),
+                List.of(new SimpleGrantedAuthority("ROLE_MERCHANT"))
+        ))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessageContaining("You do not have permission to access the delivery receipt for this parcel.");
+    }
 }
 

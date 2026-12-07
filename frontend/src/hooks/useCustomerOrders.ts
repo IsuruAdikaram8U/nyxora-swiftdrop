@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import axios from 'axios';
 import {
   CustomerOrderQuery,
   OrderStatusFilter,
@@ -8,7 +9,11 @@ import {
   PagedOrderResponse,
   ParcelStatus,
 } from '@/types/order';
-import { getCustomerOrders, downloadReceiptPdf } from '@/services/parcelService';
+import {
+  getCustomerOrders,
+  downloadReceiptPdf,
+  cancelParcelBooking,
+} from '@/services/parcelService';
 import { useToast } from '@/components/layout/ToastContext';
 
 /**
@@ -57,6 +62,7 @@ export function useCustomerOrders() {
 
   // Per-order receipt download loading tracker
   const [receiptLoadingMap, setReceiptLoadingMap] = useState<Record<string, boolean>>({});
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
 
   // Detail Modal inspection state
   const [selectedOrder, setSelectedOrder] = useState<OrderSummary | null>(null);
@@ -100,39 +106,32 @@ export function useCustomerOrders() {
         page,
         size: pageSize,
         status: mapFilterToBackendStatus(statusFilter),
+        search: debouncedSearch.trim() || undefined,
       };
 
       const result = await getCustomerOrders(query);
       setPagedData(result);
     } catch (err: unknown) {
+      const apiDetail = axios.isAxiosError(err)
+        ? (err.response?.data as { detail?: string; message?: string } | undefined)?.detail ||
+          (err.response?.data as { detail?: string; message?: string } | undefined)?.message
+        : undefined;
       const errMsg =
-        err instanceof Error ? err.message : 'Unable to retrieve shipment history. Please try again.';
+        apiDetail ||
+        (err instanceof Error
+          ? err.message
+          : 'Unable to retrieve shipment history. Please try again.');
       setError(errMsg);
       toast.error(errMsg);
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, statusFilter, toast]);
+  }, [page, pageSize, statusFilter, debouncedSearch, toast]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchOrders();
   }, [fetchOrders]);
-
-  // Client-side text filter over currently loaded page (tracking #, recipient, dropoff address, destination zone)
-  const filteredOrders = useMemo(() => {
-    if (!debouncedSearch.trim()) {
-      return pagedData.content;
-    }
-    const q = debouncedSearch.toLowerCase().trim();
-    return pagedData.content.filter((order) => {
-      const matchesTracking = order.trackingNumber?.toLowerCase().includes(q);
-      const matchesRecipient = order.recipientName?.toLowerCase().includes(q);
-      const matchesDestZone = order.destinationZoneName?.toLowerCase().includes(q);
-      const matchesAddress = order.dropoffAddress?.toLowerCase().includes(q);
-      return matchesTracking || matchesRecipient || matchesDestZone || matchesAddress;
-    });
-  }, [pagedData.content, debouncedSearch]);
 
   // Copy tracking number to clipboard with feedback toast
   const copyTrackingNumber = useCallback(
@@ -160,7 +159,7 @@ export function useCustomerOrders() {
         const url = window.URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = `SwiftDrop_Receipt_${order.trackingNumber || parcelId}.pdf`;
+        link.download = `SwiftDrop-Receipt-${order.trackingNumber || parcelId}.pdf`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -168,7 +167,13 @@ export function useCustomerOrders() {
 
         toast.success(`Receipt for ${order.trackingNumber} downloaded successfully.`);
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Failed to download receipt PDF.';
+        const apiDetail = axios.isAxiosError(err) && !(err.response?.data instanceof Blob)
+          ? (err.response?.data as { detail?: string; message?: string } | undefined)?.detail ||
+            (err.response?.data as { detail?: string; message?: string } | undefined)?.message
+          : undefined;
+        const msg =
+          apiDetail ||
+          (err instanceof Error ? err.message : 'Failed to download receipt PDF.');
         toast.error(msg);
       } finally {
         setReceiptLoadingMap((prev) => ({ ...prev, [parcelId]: false }));
@@ -177,8 +182,52 @@ export function useCustomerOrders() {
     [receiptLoadingMap, toast]
   );
 
+  // Cancel unassigned CREATED booking
+  const cancelOrder = useCallback(
+    async (order: OrderSummary): Promise<boolean> => {
+      const parcelId = order.parcelId;
+      if (!parcelId || cancellingOrderId) return false;
+
+      setCancellingOrderId(parcelId);
+      try {
+        await cancelParcelBooking(parcelId);
+        toast.success(`Booking ${order.trackingNumber} has been cancelled.`);
+        setSelectedOrder((current) =>
+          current?.parcelId === parcelId ? null : current
+        );
+        await fetchOrders();
+        return true;
+      } catch (err: unknown) {
+        const apiDetail = axios.isAxiosError(err)
+          ? (err.response?.data as { detail?: string; message?: string } | undefined)?.detail ||
+            (err.response?.data as { detail?: string; message?: string } | undefined)?.message
+          : undefined;
+        const msg =
+          apiDetail ||
+          (err instanceof Error ? err.message : 'Unable to cancel booking.');
+        toast.error(msg);
+        return false;
+      } finally {
+        setCancellingOrderId(null);
+      }
+    },
+    [cancellingOrderId, fetchOrders, toast]
+  );
+
+  const handlePageChange = useCallback(
+    (newPage: number) => {
+      const minClamped = Math.max(0, newPage);
+      const maxClamped =
+        pagedData.totalPages > 0
+          ? Math.min(minClamped, pagedData.totalPages - 1)
+          : 0;
+      setPage(maxClamped);
+    },
+    [pagedData.totalPages]
+  );
+
   return {
-    orders: filteredOrders,
+    orders: pagedData.content,
     rawOrders: pagedData.content,
     page,
     pageSize,
@@ -192,8 +241,9 @@ export function useCustomerOrders() {
     loading,
     error,
     receiptLoadingMap,
+    cancellingOrderId,
     selectedOrder,
-    setPage,
+    setPage: handlePageChange,
     setPageSize: handlePageSizeChange,
     setStatusFilter: handleStatusFilterChange,
     setSearchQuery: handleSearchChange,
@@ -201,6 +251,7 @@ export function useCustomerOrders() {
     refetchOrders: fetchOrders,
     copyTrackingNumber,
     downloadReceipt,
+    cancelOrder,
     openOrderDetail: setSelectedOrder,
     closeOrderDetail: () => setSelectedOrder(null),
   };

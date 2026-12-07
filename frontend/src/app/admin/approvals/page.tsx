@@ -14,6 +14,7 @@ import {
   Check,
   X,
   Clock,
+  Loader2,
 } from 'lucide-react';
 
 interface Partner {
@@ -58,6 +59,16 @@ interface PartnerDetail {
   };
 }
 
+type StatusFilter = 'PENDING_APPROVAL' | 'ACTIVE' | 'SUSPENDED' | 'REJECTED' | 'ALL';
+type CountedStatus = Exclude<StatusFilter, 'ALL'>;
+
+const COUNTED_STATUSES: CountedStatus[] = [
+  'PENDING_APPROVAL',
+  'ACTIVE',
+  'SUSPENDED',
+  'REJECTED',
+];
+
 function getApiErrorMessage(error: unknown, fallback: string) {
   if (axios.isAxiosError(error)) {
     const payload = error.response?.data as {
@@ -73,7 +84,7 @@ function getApiErrorMessage(error: unknown, fallback: string) {
 export default function AdminApprovalsPage() {
   const [partners, setPartners] = useState<Partner[]>([]);
   const [filterRole, setFilterRole] = useState<string>('ALL');
-  const [filterStatus, setFilterStatus] = useState<string>('PENDING_APPROVAL');
+  const [filterStatus, setFilterStatus] = useState<StatusFilter>('PENDING_APPROVAL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [currentPage, setCurrentPage] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -86,11 +97,19 @@ export default function AdminApprovalsPage() {
   const [partnerDetail, setPartnerDetail] = useState<PartnerDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [statusCounts, setStatusCounts] = useState<Record<StatusFilter, number>>({
+    PENDING_APPROVAL: 0,
+    ACTIVE: 0,
+    SUSPENDED: 0,
+    REJECTED: 0,
+    ALL: 0,
+  });
 
   // Modal State for Reject / Suspend reason
   const [actionTarget, setActionTarget] = useState<Partner | null>(null);
   const [actionType, setActionType] = useState<'REJECT' | 'SUSPEND' | null>(null);
   const [reasonInput, setReasonInput] = useState<string>('');
+  const [reasonError, setReasonError] = useState<string | null>(null);
 
   const fetchPartners = useCallback(async (signal?: AbortSignal) => {
     setIsLoading(true);
@@ -123,7 +142,38 @@ export default function AdminApprovalsPage() {
     }
   }, [currentPage, filterRole, filterStatus, searchQuery]);
 
-  const handleStatusFilterChange = (status: string) => {
+  const fetchStatusCounts = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const counts = await Promise.all(
+        COUNTED_STATUSES.map(async (status) => {
+          const params = new URLSearchParams({
+            role: filterRole === 'ALL' ? '' : filterRole,
+            status,
+            search: searchQuery,
+            page: '0',
+            size: '1',
+          });
+          const { data } = await api.get(`/api/v1/auth/admin/users?${params.toString()}`, { signal });
+          const count = Array.isArray(data) ? data.length : data.totalElements ?? 0;
+          return [status, count] as const;
+        }),
+      );
+
+      if (signal?.aborted) return;
+
+      const nextCounts = counts.reduce<Record<StatusFilter, number>>(
+        (result, [status, count]) => ({ ...result, [status]: count }),
+        { PENDING_APPROVAL: 0, ACTIVE: 0, SUSPENDED: 0, REJECTED: 0, ALL: 0 },
+      );
+      nextCounts.ALL = counts.reduce((total, [, count]) => total + count, 0);
+      setStatusCounts(nextCounts);
+    } catch (error) {
+      if (axios.isCancel(error) || signal?.aborted) return;
+      setLoadError(getApiErrorMessage(error, 'Unable to load partner queue counts.'));
+    }
+  }, [filterRole, searchQuery]);
+
+  const handleStatusFilterChange = (status: StatusFilter) => {
     setCurrentPage(0);
     setFilterStatus(status);
   };
@@ -149,6 +199,18 @@ export default function AdminApprovalsPage() {
       controller.abort();
     };
   }, [fetchPartners]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => {
+      void fetchStatusCounts(controller.signal);
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [fetchStatusCounts]);
 
   const handleViewDetails = async (partner: Partner) => {
     setDetailTarget(partner);
@@ -189,11 +251,11 @@ export default function AdminApprovalsPage() {
     setBusyPartnerId(partner.id);
     setNotice(null);
     try {
-      await api.post(`/api/v1/auth/admin/users/${partner.id}/approve`);
+      await api.put(`/api/v1/auth/admin/users/${partner.id}/approve`);
 
       setPartners(prev => prev.map(p => p.id === partner.id ? { ...p, status: 'ACTIVE', statusReason: undefined } : p));
       setNotice({ type: 'success', message: `${partner.fullName} is now active.` });
-      await fetchPartners();
+      await Promise.all([fetchPartners(), fetchStatusCounts()]);
     } catch (error) {
       setNotice({
         type: 'error',
@@ -208,10 +270,15 @@ export default function AdminApprovalsPage() {
     setActionTarget(partner);
     setActionType(type);
     setReasonInput('');
+    setReasonError(null);
   };
 
   const handleConfirmAction = async () => {
-    if (!actionTarget || !actionType || !reasonInput.trim()) return;
+    if (!actionTarget || !actionType) return;
+    if (!reasonInput.trim()) {
+      setReasonError('An audit reason is required before this account decision can be saved.');
+      return;
+    }
 
     const target = actionTarget;
     const action = actionType;
@@ -224,7 +291,7 @@ export default function AdminApprovalsPage() {
         ? `/api/v1/auth/admin/users/${target.id}/reject`
         : `/api/v1/auth/admin/users/${target.id}/suspend`;
 
-      await api.post(endpoint, { reason });
+      await api.put(endpoint, { reason });
 
       const nextStatus = action === 'REJECT' ? 'REJECTED' : 'SUSPENDED';
       setPartners(prev => prev.map(p => p.id === target.id ? { ...p, status: nextStatus, statusReason: reason } : p));
@@ -235,7 +302,8 @@ export default function AdminApprovalsPage() {
       setActionTarget(null);
       setActionType(null);
       setReasonInput('');
-      await fetchPartners();
+      setReasonError(null);
+      await Promise.all([fetchPartners(), fetchStatusCounts()]);
     } catch (error) {
       setNotice({
         type: 'error',
@@ -258,14 +326,14 @@ export default function AdminApprovalsPage() {
     return matchesStatus && matchesRole && matchesSearch;
   });
 
-  const pendingCount = partners.filter(p => p.status === 'PENDING_APPROVAL').length;
-  const activeCount = partners.filter(p => p.status === 'ACTIVE').length;
-  const suspendedCount = partners.filter(p => p.status === 'SUSPENDED').length;
-  const rejectedCount = partners.filter(p => p.status === 'REJECTED').length;
+  const pendingCount = statusCounts.PENDING_APPROVAL;
+  const activeCount = statusCounts.ACTIVE;
+  const suspendedCount = statusCounts.SUSPENDED;
+  const rejectedCount = statusCounts.REJECTED;
 
   return (
     <AppShell>
-      <div className="space-y-6">
+      <div className="space-y-6" aria-busy={isLoading}>
 
         {/* Page Top Header */}
         <div className="pb-4 border-b border-slate-200">
@@ -300,13 +368,24 @@ export default function AdminApprovalsPage() {
           </div>
         )}
 
+        {isLoading && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800"
+          >
+            <Loader2 className="h-4 w-4 animate-spin" />
+            <span>Loading partner approvals...</span>
+          </div>
+        )}
+
         {/* Top KPI Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div
             onClick={() => handleStatusFilterChange('PENDING_APPROVAL')}
             className={`p-4 rounded-xl border transition-all cursor-pointer ${
               filterStatus === 'PENDING_APPROVAL'
-                ? 'bg-slate-50/80 border-slate-900 ring-1 ring-slate-900 shadow-xs'
+                ? 'bg-blue-50/40 border-blue-500 ring-1 ring-blue-500 shadow-xs'
                 : 'bg-white border-slate-200 hover:border-slate-300 shadow-xs'
             }`}
           >
@@ -316,7 +395,9 @@ export default function AdminApprovalsPage() {
                 <Clock className="w-4 h-4" />
               </div>
             </div>
-            <div className="text-2xl font-bold text-slate-900">{pendingCount} Applicants</div>
+            <div className="text-2xl font-bold text-slate-900">
+              {isLoading ? <span className="inline-block h-7 w-32 animate-pulse rounded-md bg-slate-200" aria-label="Loading" /> : `${pendingCount} Applicants`}
+            </div>
             <div className="text-xs text-slate-500 mt-1">Requires admin sign-off</div>
           </div>
 
@@ -324,7 +405,7 @@ export default function AdminApprovalsPage() {
             onClick={() => handleStatusFilterChange('ACTIVE')}
             className={`p-4 rounded-xl border transition-all cursor-pointer ${
               filterStatus === 'ACTIVE'
-                ? 'bg-slate-50/80 border-slate-900 ring-1 ring-slate-900 shadow-xs'
+                ? 'bg-blue-50/40 border-blue-500 ring-1 ring-blue-500 shadow-xs'
                 : 'bg-white border-slate-200 hover:border-slate-300 shadow-xs'
             }`}
           >
@@ -334,7 +415,9 @@ export default function AdminApprovalsPage() {
                 <CheckCircle2 className="w-4 h-4" />
               </div>
             </div>
-            <div className="text-2xl font-bold text-slate-900">{activeCount} Verified</div>
+            <div className="text-2xl font-bold text-slate-900">
+              {isLoading ? <span className="inline-block h-7 w-28 animate-pulse rounded-md bg-slate-200" aria-label="Loading" /> : `${activeCount} Verified`}
+            </div>
             <div className="text-xs text-slate-500 mt-1">Authorized for bookings</div>
           </div>
 
@@ -342,7 +425,7 @@ export default function AdminApprovalsPage() {
             onClick={() => handleStatusFilterChange('SUSPENDED')}
             className={`p-4 rounded-xl border transition-all cursor-pointer ${
               filterStatus === 'SUSPENDED'
-                ? 'bg-slate-50/80 border-slate-900 ring-1 ring-slate-900 shadow-xs'
+                ? 'bg-blue-50/40 border-blue-500 ring-1 ring-blue-500 shadow-xs'
                 : 'bg-white border-slate-200 hover:border-slate-300 shadow-xs'
             }`}
           >
@@ -352,7 +435,9 @@ export default function AdminApprovalsPage() {
                 <AlertTriangle className="w-4 h-4" />
               </div>
             </div>
-            <div className="text-2xl font-bold text-slate-900">{suspendedCount} Accounts</div>
+            <div className="text-2xl font-bold text-slate-900">
+              {isLoading ? <span className="inline-block h-7 w-28 animate-pulse rounded-md bg-slate-200" aria-label="Loading" /> : `${suspendedCount} Accounts`}
+            </div>
             <div className="text-xs text-slate-500 mt-1">Temporary hold</div>
           </div>
 
@@ -360,7 +445,7 @@ export default function AdminApprovalsPage() {
             onClick={() => handleStatusFilterChange('REJECTED')}
             className={`p-4 rounded-xl border transition-all cursor-pointer ${
               filterStatus === 'REJECTED'
-                ? 'bg-slate-50/80 border-slate-900 ring-1 ring-slate-900 shadow-xs'
+                ? 'bg-blue-50/40 border-blue-500 ring-1 ring-blue-500 shadow-xs'
                 : 'bg-white border-slate-200 hover:border-slate-300 shadow-xs'
             }`}
           >
@@ -370,7 +455,9 @@ export default function AdminApprovalsPage() {
                 <XCircle className="w-4 h-4" />
               </div>
             </div>
-            <div className="text-2xl font-bold text-slate-900">{rejectedCount} Applications</div>
+            <div className="text-2xl font-bold text-slate-900">
+              {isLoading ? <span className="inline-block h-7 w-32 animate-pulse rounded-md bg-slate-200" aria-label="Loading" /> : `${rejectedCount} Applications`}
+            </div>
             <div className="text-xs text-slate-500 mt-1">Audit trail logged</div>
           </div>
         </div>
@@ -379,34 +466,36 @@ export default function AdminApprovalsPage() {
         <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs flex flex-col md:flex-row md:items-center md:justify-between gap-3">
           
           {/* Status Filter Buttons */}
-          <div className="flex gap-1.5 flex-wrap items-center">
+          <div className="-mx-1 overflow-x-auto px-1">
+            <div className="flex min-w-max items-center gap-1.5 whitespace-nowrap">
             {[
               { key: 'PENDING_APPROVAL', label: 'Pending', count: pendingCount },
               { key: 'ACTIVE', label: 'Active', count: activeCount },
               { key: 'SUSPENDED', label: 'Suspended', count: suspendedCount },
               { key: 'REJECTED', label: 'Rejected', count: rejectedCount },
-              { key: 'ALL', label: 'All', count: partners.length },
+              { key: 'ALL', label: 'All', count: statusCounts.ALL },
             ].map(tab => {
               const isActive = filterStatus === tab.key;
               return (
                 <button
                   key={tab.key}
-                  onClick={() => handleStatusFilterChange(tab.key)}
+                  onClick={() => handleStatusFilterChange(tab.key as StatusFilter)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
                     isActive
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
                   }`}
                 >
                   <span>{tab.label}</span>
                   <span className={`text-[11px] px-1.5 py-0.2 rounded-md ${
-                    isActive ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-500'
+                    isActive ? 'bg-blue-700 text-blue-100' : 'bg-white text-slate-500'
                   }`}>
-                    {tab.count}
+                    {isLoading ? <span className="inline-block h-3 w-4 animate-pulse rounded bg-slate-300" aria-label="Loading" /> : tab.count}
                   </span>
                 </button>
               );
             })}
+            </div>
           </div>
 
           {/* Role Filter & Search */}
@@ -415,6 +504,7 @@ export default function AdminApprovalsPage() {
               <select
                 value={filterRole}
                 onChange={(e) => handleRoleFilterChange(e.target.value)}
+                disabled={isLoading}
                 className="bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-slate-900 cursor-pointer"
               >
                 <option value="ALL">All Roles</option>
@@ -425,11 +515,12 @@ export default function AdminApprovalsPage() {
 
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => handleSearchChange(e.target.value)}
-                placeholder="Search partner or vehicle..."
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => handleSearchChange(e.target.value)}
+                  disabled={isLoading}
+                  placeholder="Search partner or vehicle..."
                 className="bg-white border border-slate-200 rounded-lg pl-8.5 pr-3 py-1.5 text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 w-48 sm:w-56"
               />
             </div>
@@ -453,11 +544,16 @@ export default function AdminApprovalsPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {isLoading ? (
-                  <tr>
-                    <td colSpan={6} className="px-5 py-12 text-center text-slate-400">
-                      Loading partner queue...
-                    </td>
-                  </tr>
+                  [0, 1, 2].map((row) => (
+                    <tr key={`partner-loading-${row}`} aria-hidden="true">
+                      <td className="px-5 py-4"><div className="h-8 w-44 animate-pulse rounded bg-slate-100" /></td>
+                      <td className="px-5 py-4"><div className="h-5 w-20 animate-pulse rounded bg-slate-100" /></td>
+                      <td className="px-5 py-4"><div className="h-8 w-36 animate-pulse rounded bg-slate-100" /></td>
+                      <td className="px-5 py-4"><div className="h-5 w-28 animate-pulse rounded bg-slate-100" /></td>
+                      <td className="px-5 py-4"><div className="h-5 w-24 animate-pulse rounded-full bg-slate-100" /></td>
+                      <td className="px-5 py-4"><div className="ml-auto h-8 w-28 animate-pulse rounded bg-slate-100" /></td>
+                    </tr>
+                  ))
                 ) : filteredPartners.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-5 py-12 text-center text-slate-400">
@@ -549,55 +645,57 @@ export default function AdminApprovalsPage() {
                         </td>
 
                         {/* Action Buttons */}
-                        <td className="px-5 py-3.5 text-right">
-                          <button
-                            onClick={() => void handleViewDetails(p)}
-                            disabled={busyPartnerId !== null}
-                            className="mb-2 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
-                          >
-                            View details
-                          </button>
+                        <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                          <div className="flex min-w-max items-center justify-end gap-2">
+                            <button
+                              onClick={() => void handleViewDetails(p)}
+                              disabled={busyPartnerId !== null}
+                              className="inline-flex items-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 cursor-pointer"
+                            >
+                              View details
+                            </button>
 
-                          {p.status === 'PENDING_APPROVAL' && (
-                            <div className="flex items-center justify-end gap-2">
+                            {p.status === 'PENDING_APPROVAL' && (
+                              <>
+                                <button
+                                  onClick={() => handleApprove(p)}
+                                  disabled={busyPartnerId !== null}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-transparent bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm shadow-blue-500/20 transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30 cursor-pointer"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>{busyPartnerId === p.id ? 'Saving...' : 'Approve'}</span>
+                                </button>
+                                <button
+                                  onClick={() => handlePromptAction(p, 'REJECT')}
+                                  disabled={busyPartnerId !== null}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-transparent bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm shadow-rose-500/20 transition-colors hover:bg-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/30 cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                  <span>Reject</span>
+                                </button>
+                              </>
+                            )}
+
+                            {p.status === 'ACTIVE' && (
+                              <button
+                                onClick={() => handlePromptAction(p, 'SUSPEND')}
+                                disabled={busyPartnerId !== null}
+                                className="inline-flex items-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 cursor-pointer"
+                              >
+                                Suspend
+                              </button>
+                            )}
+
+                            {(p.status === 'SUSPENDED' || p.status === 'REJECTED') && (
                               <button
                                 onClick={() => handleApprove(p)}
                                 disabled={busyPartnerId !== null}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 shadow-xs transition-colors cursor-pointer"
+                                className="inline-flex items-center rounded-lg border border-blue-200 bg-transparent px-3 py-1.5 text-xs font-semibold text-blue-600 transition-colors hover:bg-blue-50/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 cursor-pointer"
                               >
-                                <Check className="w-3.5 h-3.5" />
-                                <span>{busyPartnerId === p.id ? 'Saving...' : 'Approve'}</span>
+                                {busyPartnerId === p.id ? 'Saving...' : 'Re-activate'}
                               </button>
-                              <button
-                                onClick={() => handlePromptAction(p, 'REJECT')}
-                                disabled={busyPartnerId !== null}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 transition-colors cursor-pointer"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                                <span>Reject</span>
-                              </button>
-                            </div>
-                          )}
-
-                          {p.status === 'ACTIVE' && (
-                            <button
-                              onClick={() => handlePromptAction(p, 'SUSPEND')}
-                              disabled={busyPartnerId !== null}
-                              className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
-                            >
-                              Suspend
-                            </button>
-                          )}
-
-                          {(p.status === 'SUSPENDED' || p.status === 'REJECTED') && (
-                            <button
-                              onClick={() => handleApprove(p)}
-                              disabled={busyPartnerId !== null}
-                              className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
-                            >
-                              {busyPartnerId === p.id ? 'Saving...' : 'Re-activate'}
-                            </button>
-                          )}
+                            )}
+                          </div>
                         </td>
 
                       </tr>
@@ -753,7 +851,7 @@ export default function AdminApprovalsPage() {
                           type="button"
                           onClick={() => { closeDetails(); void handleApprove(detailTarget); }}
                           disabled={busyPartnerId !== null}
-                          className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                          className="inline-flex items-center gap-1 rounded-lg border border-transparent bg-blue-600 px-3 py-2 text-xs font-semibold text-white shadow-sm shadow-blue-500/20 transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30 disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           <Check className="h-3.5 w-3.5" />
                           Approve
@@ -762,7 +860,7 @@ export default function AdminApprovalsPage() {
                           type="button"
                           onClick={() => { handlePromptAction(detailTarget, 'REJECT'); closeDetails(); }}
                           disabled={busyPartnerId !== null}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-60"
+                          className="inline-flex items-center gap-1 rounded-lg border border-transparent bg-rose-600 px-3 py-2 text-xs font-semibold text-white shadow-sm shadow-rose-500/20 transition-colors hover:bg-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/30 disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           <X className="h-3.5 w-3.5" />
                           Reject
@@ -775,7 +873,7 @@ export default function AdminApprovalsPage() {
                         type="button"
                         onClick={() => { handlePromptAction(detailTarget, 'SUSPEND'); closeDetails(); }}
                         disabled={busyPartnerId !== null}
-                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         Suspend account
                       </button>
@@ -786,7 +884,7 @@ export default function AdminApprovalsPage() {
                         type="button"
                         onClick={() => { closeDetails(); void handleApprove(detailTarget); }}
                         disabled={busyPartnerId !== null}
-                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="rounded-lg border border-blue-200 bg-transparent px-3 py-2 text-xs font-semibold text-blue-600 transition-colors hover:bg-blue-50/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         Re-activate account
                       </button>
@@ -802,12 +900,12 @@ export default function AdminApprovalsPage() {
         {actionTarget && actionType && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
             <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
-              <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-                <h3 className="text-base font-bold text-slate-900">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+                <h3 className="text-lg font-bold text-slate-900">
                   {actionType === 'REJECT' ? 'Mandatory Rejection Justification' : 'Mandatory Suspension Justification'}
                 </h3>
                 <button
-                  onClick={() => { setActionTarget(null); setActionType(null); }}
+                  onClick={() => { setActionTarget(null); setActionType(null); setReasonError(null); }}
                   className="text-slate-400 hover:text-slate-600"
                 >
                   <X className="w-5 h-5" />
@@ -815,42 +913,58 @@ export default function AdminApprovalsPage() {
               </div>
 
               <div>
-                <p className="text-xs text-slate-600 mb-2">
+                <p className="mb-3 text-sm leading-6 text-slate-600">
                   Target Partner: <strong className="text-slate-900">{actionTarget.fullName}</strong> ({actionTarget.email})
                 </p>
-                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+                <label htmlFor="decision-reason" className="mb-2 block text-sm font-semibold uppercase tracking-wider text-slate-700">
                   Audit Reason (Recorded in Database &amp; Emailed)
                 </label>
                 <textarea
+                  id="decision-reason"
                   rows={3}
                   value={reasonInput}
-                  onChange={(e) => setReasonInput(e.target.value)}
+                  onChange={(e) => {
+                    setReasonInput(e.target.value);
+                    if (e.target.value.trim()) setReasonError(null);
+                  }}
                   placeholder={
                     actionType === 'REJECT'
                       ? 'e.g., Incomplete business registration certificate or invalid driving license.'
                       : 'e.g., Exceeded maximum allowed delivery cancellation threshold.'
                   }
                   required
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  aria-invalid={Boolean(reasonError)}
+                  aria-describedby={reasonError ? 'decision-reason-error' : undefined}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm leading-6 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
+                {!reasonError && !reasonInput.trim() && (
+                  <p className="mt-2 text-sm text-slate-500" aria-live="polite">
+                    Enter an audit reason before confirming this decision.
+                  </p>
+                )}
+                {reasonError && (
+                  <p id="decision-reason-error" role="alert" className="mt-2 text-sm text-rose-600">
+                    {reasonError}
+                  </p>
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => { setActionTarget(null); setActionType(null); }}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                  onClick={() => { setActionTarget(null); setActionType(null); setReasonError(null); }}
+                  className="rounded-xl px-5 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmAction}
-                  disabled={busyPartnerId !== null || !reasonInput.trim()}
-                  className={`px-4 py-2 rounded-lg text-xs font-semibold text-white shadow-xs transition-colors cursor-pointer ${
+                  disabled={busyPartnerId !== null}
+                  className={`rounded-lg px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
                     actionType === 'REJECT'
-                      ? 'bg-rose-600 hover:bg-rose-700'
-                      : 'bg-slate-900 hover:bg-slate-800'
+                      ? 'bg-rose-600 hover:bg-rose-700 focus-visible:ring-rose-500/30'
+                      : 'bg-blue-600 hover:bg-blue-700 focus-visible:ring-blue-500/30'
                   }`}
                 >
                   {busyPartnerId !== null

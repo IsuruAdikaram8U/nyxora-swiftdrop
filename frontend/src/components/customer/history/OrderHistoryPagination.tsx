@@ -28,6 +28,8 @@ export default function OrderHistoryPagination({
 
   const startItem = page * pageSize + 1;
   const endItem = Math.min((page + 1) * pageSize, totalElements);
+  const prevDisabled = isFirst || page <= 0;
+  const nextDisabled = isLast || page >= totalPages - 1;
 
   // Generate numbered pages array with bounds (max 5 buttons visible)
   const renderPageButtons = () => {
@@ -75,8 +77,8 @@ export default function OrderHistoryPagination({
       <div className="flex items-center gap-1">
         <button
           type="button"
-          onClick={() => onPageChange(page - 1)}
-          disabled={isFirst}
+          onClick={() => onPageChange(Math.max(0, page - 1))}
+          disabled={prevDisabled}
           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
         >
           <ChevronLeft className="w-3.5 h-3.5" />
@@ -87,8 +89,8 @@ export default function OrderHistoryPagination({
 
         <button
           type="button"
-          onClick={() => onPageChange(page + 1)}
-          disabled={isLast}
+          onClick={() => onPageChange(Math.min(totalPages - 1, page + 1))}
+          disabled={nextDisabled}
           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
         >
           <span className="hidden sm:inline">Next</span>

@@ -5,6 +5,7 @@ import com.nyxora.swiftdrop.parcel.booking.dto.BookingResponse;
 import com.nyxora.swiftdrop.parcel.booking.dto.CustomerBookingRequest;
 import com.nyxora.swiftdrop.parcel.domain.enums.ParcelSize;
 import com.nyxora.swiftdrop.parcel.domain.enums.ParcelStatus;
+import com.nyxora.swiftdrop.parcel.exception.ResourceConflictException;
 import com.nyxora.swiftdrop.parcel.exception.ResourceNotFoundException;
 import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteRequest;
 import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteResponse;
@@ -30,9 +31,13 @@ import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -61,6 +66,9 @@ class CustomerParcelControllerTest {
 
     @MockBean
     private com.nyxora.swiftdrop.parcel.history.ParcelHistoryService parcelHistoryService;
+
+    @MockBean
+    private com.nyxora.swiftdrop.parcel.proof.DeliveryProofService deliveryProofService;
 
     // ─────────────────────────────────────────────
     //  QUOTE ENDPOINT: POST /api/v1/parcels/quote
@@ -114,6 +122,18 @@ class CustomerParcelControllerTest {
                         .content(objectMapper.writeValueAsString(invalidRequest)))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.fieldErrors.originZoneId").exists());
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/parcels/quote returns 400 Bad Request when enum or JSON payload is malformed")
+    void calculateQuote_invalidEnum_returns400() throws Exception {
+        String malformedJson = "{\"originZoneId\":1,\"destinationZoneId\":2,\"weightKg\":1.0,\"parcelSize\":\"HUGE\"}";
+
+        mockMvc.perform(post("/api/v1/parcels/quote")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(malformedJson))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Malformed Request Body"));
     }
 
     // ─────────────────────────────────────────────
@@ -270,6 +290,195 @@ class CustomerParcelControllerTest {
                 .andExpect(jsonPath("$.fieldErrors.recipientPhone").exists());
     }
 
+    @Test
+    @DisplayName("POST /api/v1/parcels/book returns 403 Forbidden when ROLE_CUSTOMER requests MERCHANT tier")
+    void bookParcel_customerRequestingMerchantTier_returns403() throws Exception {
+        UUID userId = UUID.randomUUID();
+
+        CustomerBookingRequest merchantTierRequest = CustomerBookingRequest.builder()
+                .originZoneId(1)
+                .destinationZoneId(2)
+                .pickupAddress("No. 45, Galle Road, Colombo 03")
+                .dropoffAddress("No. 128, Kandy Road, Peradeniya")
+                .recipientName("Kamal Perera")
+                .recipientPhone("0771234567")
+                .weightKg(new BigDecimal("2.50"))
+                .parcelSize(ParcelSize.MEDIUM)
+                .tier(QuoteTier.MERCHANT)
+                .build();
+
+        mockMvc.perform(post("/api/v1/parcels/book")
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_CUSTOMER")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(merchantTierRequest)))
+                .andExpect(status().isForbidden());
+
+        verify(customerBookingService, never()).bookParcel(any(), any());
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/parcels/book strips arbitrary merchantId when called by ROLE_CUSTOMER")
+    void bookParcel_customerSpoofingMerchantId_stripsMerchantId() throws Exception {
+        UUID userId = UUID.randomUUID();
+        UUID spoofedMerchantId = UUID.randomUUID();
+
+        CustomerBookingRequest spoofedRequest = CustomerBookingRequest.builder()
+                .originZoneId(1)
+                .destinationZoneId(2)
+                .pickupAddress("No. 45, Galle Road, Colombo 03")
+                .dropoffAddress("No. 128, Kandy Road, Peradeniya")
+                .recipientName("Kamal Perera")
+                .recipientPhone("0771234567")
+                .weightKg(new BigDecimal("2.50"))
+                .parcelSize(ParcelSize.MEDIUM)
+                .tier(QuoteTier.STANDARD)
+                .merchantId(spoofedMerchantId)
+                .build();
+
+        BookingResponse response = BookingResponse.builder()
+                .parcelId(UUID.randomUUID())
+                .trackingNumber("SD-20261107-7K9P2X")
+                .currentStatus(ParcelStatus.CREATED)
+                .senderUserId(userId)
+                .estimatedFee(new BigDecimal("530.00"))
+                .currency("LKR")
+                .createdAt(Instant.now())
+                .build();
+
+        org.mockito.ArgumentCaptor<CustomerBookingRequest> requestCaptor =
+                org.mockito.ArgumentCaptor.forClass(CustomerBookingRequest.class);
+        when(customerBookingService.bookParcel(requestCaptor.capture(), eq(userId))).thenReturn(response);
+
+        mockMvc.perform(post("/api/v1/parcels/book")
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_CUSTOMER")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(spoofedRequest)))
+                .andExpect(status().isCreated());
+
+        org.junit.jupiter.api.Assertions.assertNull(requestCaptor.getValue().getMerchantId());
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/parcels/book binds verified X-Merchant-Id for ROLE_MERCHANT")
+    void bookParcel_merchantWithHeader_bindsVerifiedMerchantId() throws Exception {
+        UUID userId = UUID.randomUUID();
+        UUID merchantId = UUID.randomUUID();
+
+        CustomerBookingRequest merchantRequest = CustomerBookingRequest.builder()
+                .originZoneId(1)
+                .destinationZoneId(2)
+                .pickupAddress("Colombo 03")
+                .dropoffAddress("Kandy")
+                .recipientName("Kamal Perera")
+                .recipientPhone("0771234567")
+                .weightKg(new BigDecimal("2.50"))
+                .parcelSize(ParcelSize.MEDIUM)
+                .tier(QuoteTier.MERCHANT)
+                .build();
+
+        BookingResponse response = BookingResponse.builder()
+                .parcelId(UUID.randomUUID())
+                .trackingNumber("SD-20261203-MER001")
+                .currentStatus(ParcelStatus.CREATED)
+                .senderUserId(userId)
+                .merchantId(merchantId)
+                .estimatedFee(new BigDecimal("450.00"))
+                .currency("LKR")
+                .createdAt(Instant.now())
+                .build();
+
+        org.mockito.ArgumentCaptor<CustomerBookingRequest> requestCaptor =
+                org.mockito.ArgumentCaptor.forClass(CustomerBookingRequest.class);
+        when(customerBookingService.bookParcel(requestCaptor.capture(), eq(userId))).thenReturn(response);
+
+        mockMvc.perform(post("/api/v1/parcels/book")
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_MERCHANT")
+                        .header("X-Merchant-Id", merchantId.toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(merchantRequest)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.merchantId").value(merchantId.toString()));
+
+        org.junit.jupiter.api.Assertions.assertEquals(merchantId, requestCaptor.getValue().getMerchantId());
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/parcels/book allows ROLE_MERCHANT with MERCHANT tier even when X-Merchant-Id header is absent")
+    void bookParcel_merchantWithoutHeader_allowsBooking() throws Exception {
+        UUID userId = UUID.randomUUID();
+
+        CustomerBookingRequest merchantRequest = CustomerBookingRequest.builder()
+                .originZoneId(1)
+                .destinationZoneId(2)
+                .pickupAddress("Colombo 03")
+                .dropoffAddress("Kandy")
+                .recipientName("Kamal Perera")
+                .recipientPhone("0771234567")
+                .weightKg(new BigDecimal("2.50"))
+                .parcelSize(ParcelSize.MEDIUM)
+                .tier(QuoteTier.MERCHANT)
+                .build();
+
+        BookingResponse response = BookingResponse.builder()
+                .parcelId(UUID.randomUUID())
+                .trackingNumber("SD-20261203-MER002")
+                .currentStatus(ParcelStatus.CREATED)
+                .senderUserId(userId)
+                .estimatedFee(new BigDecimal("450.00"))
+                .currency("LKR")
+                .createdAt(Instant.now())
+                .build();
+
+        when(customerBookingService.bookParcel(any(CustomerBookingRequest.class), eq(userId))).thenReturn(response);
+
+        mockMvc.perform(post("/api/v1/parcels/book")
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_MERCHANT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(merchantRequest)))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/parcels/book allows ROLE_ADMIN to book with MERCHANT tier")
+    void bookParcel_adminRole_allowsBookingWithMerchantTier() throws Exception {
+        UUID userId = UUID.randomUUID();
+
+        CustomerBookingRequest adminRequest = CustomerBookingRequest.builder()
+                .originZoneId(1)
+                .destinationZoneId(2)
+                .pickupAddress("Colombo 03")
+                .dropoffAddress("Kandy")
+                .recipientName("Kamal Perera")
+                .recipientPhone("0771234567")
+                .weightKg(new BigDecimal("2.50"))
+                .parcelSize(ParcelSize.MEDIUM)
+                .tier(QuoteTier.MERCHANT)
+                .build();
+
+        BookingResponse response = BookingResponse.builder()
+                .parcelId(UUID.randomUUID())
+                .trackingNumber("SD-20261203-ADM001")
+                .currentStatus(ParcelStatus.CREATED)
+                .senderUserId(userId)
+                .estimatedFee(new BigDecimal("450.00"))
+                .currency("LKR")
+                .createdAt(Instant.now())
+                .build();
+
+        when(customerBookingService.bookParcel(any(CustomerBookingRequest.class), eq(userId))).thenReturn(response);
+
+        mockMvc.perform(post("/api/v1/parcels/book")
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_ADMIN")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(adminRequest)))
+                .andExpect(status().isCreated());
+    }
+
     // ─────────────────────────────────────────────
     //  TRACKING ENDPOINT: GET /api/v1/parcels/track/{trackingNumber}
     // ─────────────────────────────────────────────
@@ -351,7 +560,7 @@ class CustomerParcelControllerTest {
         UUID userId = UUID.randomUUID();
         byte[] mockPdf = "%PDF-1.4 Mock Invoice Data".getBytes();
 
-        when(parcelReceiptService.generateReceiptPdf(eq(parcelId), eq(userId), any())).thenReturn(mockPdf);
+        when(parcelReceiptService.generateReceiptPdf(eq(parcelId), eq(userId), any(), any())).thenReturn(mockPdf);
 
         mockMvc.perform(get("/api/v1/parcels/" + parcelId + "/receipt/pdf")
                         .header("X-User-Id", userId.toString())
@@ -361,6 +570,118 @@ class CustomerParcelControllerTest {
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string(
                         org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"SwiftDrop_Receipt_" + parcelId + ".pdf\""))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().bytes(mockPdf));
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/parcels/{id}/receipt/pdf passes X-Merchant-Id header to receipt service")
+    void downloadReceiptPdf_merchantHeader_passesMerchantIdToService() throws Exception {
+        UUID parcelId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UUID merchantId = UUID.randomUUID();
+        byte[] mockPdf = "%PDF-1.4 Merchant Invoice".getBytes();
+
+        when(parcelReceiptService.generateReceiptPdf(eq(parcelId), eq(userId), eq(merchantId), any())).thenReturn(mockPdf);
+
+        mockMvc.perform(get("/api/v1/parcels/" + parcelId + "/receipt/pdf")
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_MERCHANT")
+                        .header("X-Merchant-Id", merchantId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().bytes(mockPdf));
+
+        verify(parcelReceiptService).generateReceiptPdf(eq(parcelId), eq(userId), eq(merchantId), any());
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/parcels/{id}/receipt/pdf treats blank X-Merchant-Id header as null")
+    void downloadReceiptPdf_blankMerchantHeader_passesNullMerchantId() throws Exception {
+        UUID parcelId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        byte[] mockPdf = "%PDF-1.4 Customer Invoice".getBytes();
+
+        when(parcelReceiptService.generateReceiptPdf(eq(parcelId), eq(userId), isNull(), any())).thenReturn(mockPdf);
+
+        mockMvc.perform(get("/api/v1/parcels/" + parcelId + "/receipt/pdf")
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_CUSTOMER")
+                        .header("X-Merchant-Id", "   "))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().bytes(mockPdf));
+
+        verify(parcelReceiptService).generateReceiptPdf(eq(parcelId), eq(userId), isNull(), any());
+    }
+
+    // ─────────────────────────────────────────────
+    //  DELIVERY PROOF ENDPOINT: GET /api/v1/parcels/{id}/delivery-proof
+    // ─────────────────────────────────────────────
+
+    @Test
+    @DisplayName("GET /api/v1/parcels/{id}/delivery-proof returns 403 when unauthenticated")
+    void getDeliveryProof_unauthenticated_returns403() throws Exception {
+        mockMvc.perform(get("/api/v1/parcels/" + UUID.randomUUID() + "/delivery-proof"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/parcels/{id}/delivery-proof returns proof details for the owning customer")
+    void getDeliveryProof_authorized_returnsProof() throws Exception {
+        UUID parcelId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+
+        com.nyxora.swiftdrop.parcel.proof.dto.DeliveryProofResponse proof =
+                com.nyxora.swiftdrop.parcel.proof.dto.DeliveryProofResponse.builder()
+                        .parcelId(parcelId)
+                        .trackingNumber("SD-20261107-7K9P2X")
+                        .currentStatus(ParcelStatus.DELIVERED)
+                        .deliveredAt(Instant.parse("2026-11-08T10:15:00Z"))
+                        .recipientSignatureName("Kamal Perera")
+                        .proofPhotoUrl("/api/v1/parcels/proofs/photo.png")
+                        .build();
+
+        when(deliveryProofService.getDeliveryProof(eq(parcelId), eq(userId), isNull(), any())).thenReturn(proof);
+
+        mockMvc.perform(get("/api/v1/parcels/" + parcelId + "/delivery-proof")
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_CUSTOMER"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.trackingNumber").value("SD-20261107-7K9P2X"))
+                .andExpect(jsonPath("$.recipientSignatureName").value("Kamal Perera"))
+                .andExpect(jsonPath("$.proofPhotoUrl").value("/api/v1/parcels/proofs/photo.png"));
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/parcels/{id}/delivery-proof passes X-Merchant-Id header to the service")
+    void getDeliveryProof_merchantHeader_passesMerchantId() throws Exception {
+        UUID parcelId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UUID merchantId = UUID.randomUUID();
+
+        when(deliveryProofService.getDeliveryProof(eq(parcelId), eq(userId), eq(merchantId), any()))
+                .thenReturn(com.nyxora.swiftdrop.parcel.proof.dto.DeliveryProofResponse.builder()
+                        .parcelId(parcelId).currentStatus(ParcelStatus.DELIVERED).build());
+
+        mockMvc.perform(get("/api/v1/parcels/" + parcelId + "/delivery-proof")
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_MERCHANT")
+                        .header("X-Merchant-Id", merchantId.toString()))
+                .andExpect(status().isOk());
+
+        verify(deliveryProofService).getDeliveryProof(eq(parcelId), eq(userId), eq(merchantId), any());
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/parcels/{id}/delivery-proof returns 404 when parcel is not delivered yet")
+    void getDeliveryProof_notDelivered_returns404() throws Exception {
+        UUID parcelId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+
+        when(deliveryProofService.getDeliveryProof(eq(parcelId), eq(userId), any(), any()))
+                .thenThrow(new ResourceNotFoundException("Delivery proof is not available until the parcel has been delivered."));
+
+        mockMvc.perform(get("/api/v1/parcels/" + parcelId + "/delivery-proof")
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_CUSTOMER"))
+                .andExpect(status().isNotFound());
     }
 
     // ─────────────────────────────────────────────
@@ -398,7 +719,7 @@ class CustomerParcelControllerTest {
                         .isLast(true)
                         .build();
 
-        when(parcelHistoryService.getCustomerOrders(eq(userId), any(), any())).thenReturn(pagedResponse);
+        when(parcelHistoryService.getCustomerOrders(eq(userId), any(), any(), any())).thenReturn(pagedResponse);
 
         mockMvc.perform(get("/api/v1/parcels/customer/orders")
                         .header("X-User-Id", userId.toString())
@@ -416,7 +737,7 @@ class CustomerParcelControllerTest {
         org.mockito.ArgumentCaptor<org.springframework.data.domain.Pageable> pageableCaptor =
                 org.mockito.ArgumentCaptor.forClass(org.springframework.data.domain.Pageable.class);
 
-        when(parcelHistoryService.getCustomerOrders(eq(userId), any(), pageableCaptor.capture()))
+        when(parcelHistoryService.getCustomerOrders(eq(userId), any(), any(), pageableCaptor.capture()))
                 .thenReturn(com.nyxora.swiftdrop.parcel.history.dto.PagedOrderResponse.<com.nyxora.swiftdrop.parcel.history.dto.OrderSummaryDto>builder()
                         .content(Collections.emptyList())
                         .pageNumber(0)
@@ -435,6 +756,81 @@ class CustomerParcelControllerTest {
         org.springframework.data.domain.Pageable captured = pageableCaptor.getValue();
         org.junit.jupiter.api.Assertions.assertEquals(0, captured.getPageNumber());
         org.junit.jupiter.api.Assertions.assertEquals(50, captured.getPageSize());
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/parcels/customer/orders forwards optional search parameter")
+    void getCustomerOrders_withSearch_forwardsSearchParam() throws Exception {
+        UUID userId = UUID.randomUUID();
+        when(parcelHistoryService.getCustomerOrders(eq(userId), isNull(), eq("Kamal"), any()))
+                .thenReturn(com.nyxora.swiftdrop.parcel.history.dto.PagedOrderResponse.<com.nyxora.swiftdrop.parcel.history.dto.OrderSummaryDto>builder()
+                        .content(Collections.emptyList())
+                        .pageNumber(0).pageSize(10).totalElements(0).totalPages(0).isFirst(true).isLast(true)
+                        .build());
+
+        mockMvc.perform(get("/api/v1/parcels/customer/orders?search=Kamal")
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_CUSTOMER"))
+                .andExpect(status().isOk());
+
+        verify(parcelHistoryService).getCustomerOrders(eq(userId), isNull(), eq("Kamal"), any());
+    }
+
+    // ─────────────────────────────────────────────
+    //  CANCEL BOOKING: DELETE /api/v1/parcels/{id}
+    // ─────────────────────────────────────────────
+
+    @Test
+    @DisplayName("DELETE /api/v1/parcels/{id} returns 403 when unauthenticated")
+    void cancelParcel_unauthenticated_returns403() throws Exception {
+        mockMvc.perform(delete("/api/v1/parcels/" + UUID.randomUUID()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("DELETE /api/v1/parcels/{id} returns 204 No Content when authorized customer cancels")
+    void cancelParcel_authorizedCustomer_returns204() throws Exception {
+        UUID parcelId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        doNothing().when(customerBookingService).cancelParcel(eq(parcelId), eq(userId), isNull(), any());
+
+        mockMvc.perform(delete("/api/v1/parcels/" + parcelId)
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_CUSTOMER"))
+                .andExpect(status().isNoContent());
+
+        verify(customerBookingService).cancelParcel(eq(parcelId), eq(userId), isNull(), any());
+    }
+
+    @Test
+    @DisplayName("DELETE /api/v1/parcels/{id} forwards X-Merchant-Id for merchant cancellation")
+    void cancelParcel_merchant_forwardsMerchantId() throws Exception {
+        UUID parcelId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        UUID merchantId = UUID.randomUUID();
+        doNothing().when(customerBookingService).cancelParcel(eq(parcelId), eq(userId), eq(merchantId), any());
+
+        mockMvc.perform(delete("/api/v1/parcels/" + parcelId)
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_MERCHANT")
+                        .header("X-Merchant-Id", merchantId.toString()))
+                .andExpect(status().isNoContent());
+
+        verify(customerBookingService).cancelParcel(eq(parcelId), eq(userId), eq(merchantId), any());
+    }
+
+    @Test
+    @DisplayName("DELETE /api/v1/parcels/{id} returns 409 Conflict when parcel is already dispatched")
+    void cancelParcel_dispatched_returns409() throws Exception {
+        UUID parcelId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        doThrow(new ResourceConflictException("Only unassigned bookings in CREATED status can be cancelled."))
+                .when(customerBookingService).cancelParcel(eq(parcelId), eq(userId), isNull(), any());
+
+        mockMvc.perform(delete("/api/v1/parcels/" + parcelId)
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_CUSTOMER"))
+                .andExpect(status().isConflict());
     }
 
     // ─────────────────────────────────────────────

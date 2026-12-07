@@ -54,14 +54,16 @@ export function useBookingSubmission({
     } catch (error: unknown) {
       console.error('Booking submission failed:', error);
       const errorData = axios.isAxiosError(error)
-        ? error.response?.data as {
+        ? (error.response?.data as {
+            fieldErrors?: Record<string, unknown>;
             errors?: Record<string, unknown>;
             detail?: string;
             message?: string;
-          } | undefined
+          } | undefined)
         : undefined;
-      const fieldErrors = errorData?.errors
-        ? Object.entries(errorData.errors)
+      const rawFieldErrors = errorData?.fieldErrors ?? errorData?.errors;
+      const fieldErrors = rawFieldErrors
+        ? Object.entries(rawFieldErrors)
             .map(([field, message]) => `${field}: ${String(message)}`)
             .join(', ')
         : null;

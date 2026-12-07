@@ -1,5 +1,7 @@
 package com.nyxora.swiftdrop.parcel.courier.storage;
 
+import com.nyxora.swiftdrop.common.security.util.PiiMaskingUtil;
+import com.nyxora.swiftdrop.parcel.courier.dto.PresignedProofResponseDto;
 import com.nyxora.swiftdrop.parcel.courier.dto.ProofUploadResponseDto;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -19,7 +21,11 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
@@ -62,6 +68,11 @@ public class AwsS3ProofStorageService implements ProofStorageService {
 
     @Override
     public ProofUploadResponseDto storeProof(UUID parcelId, MultipartFile file) {
+        return storeProof(parcelId, null, file);
+    }
+
+    @Override
+    public ProofUploadResponseDto storeProof(UUID parcelId, String trackingNumber, MultipartFile file) {
         if (parcelId == null) {
             throw new IllegalArgumentException("Parcel ID cannot be null.");
         }
@@ -82,10 +93,14 @@ public class AwsS3ProofStorageService implements ProofStorageService {
         // If local mode is explicitly chosen or S3 credentials are not configured, fallback to local disk
         if ("local".equalsIgnoreCase(storageType) || !hasValidAwsCredentials()) {
             log.info("S3 storage unconfigured or set to 'local'. Storing delivery proof locally via fallback.");
-            return localFallback.storeProof(parcelId, file);
+            return trackingNumber != null
+                    ? localFallback.storeProof(parcelId, trackingNumber, file)
+                    : localFallback.storeProof(parcelId, file);
         }
 
-        String safeFilename = String.format("%s_%s.%s", parcelId, UUID.randomUUID().toString().substring(0, 8), extension);
+        String filePrefix = resolveFilePrefix(parcelId, trackingNumber);
+        String artifactType = resolveArtifactType(originalFilename);
+        String safeFilename = String.format("%s_%s_%s.%s", filePrefix, artifactType, UUID.randomUUID().toString().substring(0, 8), extension);
         String contentType = file.getContentType() != null ? file.getContentType() : "image/" + extension;
 
         try (S3Client s3Client = createS3Client()) {
@@ -109,8 +124,79 @@ public class AwsS3ProofStorageService implements ProofStorageService {
                     .build();
 
         } catch (Exception ex) {
-            log.warn("Failed to upload proof to AWS S3. Gracefully falling back to local disk storage: {}", ex.getMessage());
-            return localFallback.storeProof(parcelId, file);
+            log.warn("Failed to upload proof to AWS S3. Gracefully falling back to local disk storage: {}",
+                    PiiMaskingUtil.maskText(ex.getMessage()));
+            return trackingNumber != null
+                    ? localFallback.storeProof(parcelId, trackingNumber, file)
+                    : localFallback.storeProof(parcelId, file);
+        }
+    }
+
+    @Override
+    public PresignedProofResponseDto generatePresignedUrl(UUID parcelId, String filename, String contentType) {
+        return generatePresignedUrl(parcelId, null, filename, contentType);
+    }
+
+    @Override
+    public PresignedProofResponseDto generatePresignedUrl(UUID parcelId, String trackingNumber, String filename, String contentType) {
+        if (parcelId == null) {
+            throw new IllegalArgumentException("Parcel ID cannot be null.");
+        }
+        if (!StringUtils.hasText(filename)) {
+            throw new IllegalArgumentException("Filename cannot be empty.");
+        }
+
+        // If running in local mode or without AWS credentials, return null so client falls back to multipart
+        if ("local".equalsIgnoreCase(storageType) || !hasValidAwsCredentials()) {
+            log.info("S3 storage unconfigured or set to 'local'. Presigned URLs are not available; client will fall back to multipart upload.");
+            return null;
+        }
+
+        String extension = extractExtension(filename, contentType);
+        if (!ALLOWED_EXTENSIONS.contains(extension.toLowerCase())) {
+            throw new IllegalArgumentException("Invalid file format. Only PNG, JPEG, and WEBP images are permitted.");
+        }
+
+        String filePrefix = resolveFilePrefix(parcelId, trackingNumber);
+        String artifactType = resolveArtifactType(filename);
+        String safeFilename = String.format("%s_%s_%s.%s", filePrefix, artifactType, UUID.randomUUID().toString().substring(0, 8), extension);
+        String resolvedContentType = StringUtils.hasText(contentType) ? contentType : "image/" + extension;
+
+        try (S3Presigner presigner = S3Presigner.builder()
+                .region(Region.of(region))
+                .credentialsProvider(StaticCredentialsProvider.create(
+                        AwsBasicCredentials.create(accessKey, secretKey)
+                ))
+                .build()) {
+
+            PutObjectRequest putObjectRequest = PutObjectRequest.builder()
+                    .bucket(bucketName)
+                    .key(safeFilename)
+                    .contentType(resolvedContentType)
+                    .build();
+
+            PutObjectPresignRequest presignRequest = PutObjectPresignRequest.builder()
+                    .signatureDuration(Duration.ofMinutes(10))
+                    .putObjectRequest(putObjectRequest)
+                    .build();
+
+            PresignedPutObjectRequest presignedPutObjectRequest = presigner.presignPutObject(presignRequest);
+            String uploadUrl = presignedPutObjectRequest.url().toString();
+            String publicFileUrl = String.format("https://%s.s3.%s.amazonaws.com/%s", bucketName, region, safeFilename);
+
+            log.info("Generated S3 Pre-signed URL for parcel {} (key: {}, expires in 10 mins)", parcelId, safeFilename);
+
+            return PresignedProofResponseDto.builder()
+                    .parcelId(parcelId)
+                    .filename(safeFilename)
+                    .uploadUrl(uploadUrl)
+                    .publicFileUrl(publicFileUrl)
+                    .expiresAt(presignedPutObjectRequest.expiration())
+                    .build();
+
+        } catch (Exception ex) {
+            log.warn("Failed to generate S3 Pre-signed URL. Client will fall back to server upload: {}", ex.getMessage());
+            return null;
         }
     }
 
@@ -135,7 +221,8 @@ public class AwsS3ProofStorageService implements ProofStorageService {
             return new InputStreamResource(s3Stream);
 
         } catch (Exception ex) {
-            log.warn("Failed to stream proof from AWS S3. Attempting to load from local storage fallback: {}", ex.getMessage());
+            log.warn("Failed to stream proof from AWS S3. Attempting to load from local storage fallback: {}",
+                    PiiMaskingUtil.maskText(ex.getMessage()));
             return localFallback.loadProofAsResource(filename);
         }
     }
@@ -156,6 +243,23 @@ public class AwsS3ProofStorageService implements ProofStorageService {
                         AwsBasicCredentials.create(accessKey, secretKey)
                 ))
                 .build();
+    }
+
+    private String resolveFilePrefix(UUID parcelId, String trackingNumber) {
+        if (StringUtils.hasText(trackingNumber)) {
+            String sanitized = trackingNumber.trim().replaceAll("[^A-Za-z0-9_-]", "");
+            if (StringUtils.hasText(sanitized)) {
+                return sanitized;
+            }
+        }
+        return parcelId.toString();
+    }
+
+    private String resolveArtifactType(String filename) {
+        if (filename != null && filename.toLowerCase().contains("signature")) {
+            return "signature";
+        }
+        return "proof_photo";
     }
 
     private String extractExtension(String originalFilename, String contentType) {

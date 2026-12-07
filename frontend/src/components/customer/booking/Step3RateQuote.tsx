@@ -67,6 +67,11 @@ export default function Step3RateQuote({
               <p className="text-slate-500 mt-0.5">
                 To: {formData.recipientName} ({formData.recipientPhone})
               </p>
+              {formData.recipientEmail.trim() && (
+                <p className="text-slate-500 mt-0.5">
+                  {formData.recipientEmail.trim()}
+                </p>
+              )}
             </div>
 
             {/* Parcel Specs */}
@@ -168,7 +173,7 @@ export default function Step3RateQuote({
                 </div>
 
                 {formData.deliveryTier === 'EXPRESS' && quote.expressSurcharge > 0 && (
-                  <div className="flex justify-between py-1.5 border-b border-slate-100 text-amber-700 bg-amber-30/20 px-2 rounded-lg">
+                  <div className="flex justify-between py-1.5 border-b border-slate-100 text-amber-700 bg-amber-50/70 px-2 rounded-lg">
                     <span className="font-medium flex items-center gap-1.5">
                       Express Priority Surcharge (1.5&times;)
                     </span>
@@ -203,7 +208,7 @@ export default function Step3RateQuote({
               </div>
 
               {/* SLA Guarantee Banner */}
-              <div className="bg-emerald-30 border border-emerald-100/80 rounded-xl p-3.5 flex items-center gap-3">
+              <div className="bg-emerald-50 border border-emerald-100/80 rounded-xl p-3.5 flex items-center gap-3">
                 <div className="text-xs">
                   <span className="font-bold text-emerald-900">
                     Guaranteed Delivery SLA: Within {quote.estimatedDeliveryHours} Hours

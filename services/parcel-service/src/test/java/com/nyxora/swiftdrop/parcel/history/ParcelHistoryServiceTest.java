@@ -51,8 +51,10 @@ class ParcelHistoryServiceTest {
         merchantId = UUID.randomUUID();
         pageable = PageRequest.of(0, 10);
 
-        DeliveryZone origin = DeliveryZone.builder().id(1).zoneCode("WP-COL-01").zoneName("Colombo Central").build();
-        DeliveryZone dest = DeliveryZone.builder().id(2).zoneCode("CP-KAN-01").zoneName("Kandy Metro").build();
+        DeliveryZone origin = DeliveryZone.builder().id(1).zoneCode("WP-COL-01").zoneName("Colombo Central")
+                .hubLocation("No. 120, Baseline Road, Colombo 09").build();
+        DeliveryZone dest = DeliveryZone.builder().id(2).zoneCode("CP-KAN-01").zoneName("Kandy Metro")
+                .hubLocation("No. 32, William Gopallawa Mawatha, Kandy").build();
 
         mockParcel = Parcel.builder()
                 .id(UUID.randomUUID())
@@ -96,6 +98,9 @@ class ParcelHistoryServiceTest {
         assertThat(response.getContent().get(0).getTrackingNumber()).isEqualTo("SD-20261107-7K9P2X");
         assertThat(response.getContent().get(0).getOriginZoneName()).isEqualTo("Colombo Central");
         assertThat(response.getContent().get(0).getDestinationZoneName()).isEqualTo("Kandy Metro");
+        assertThat(response.getContent().get(0).getOriginHubLocation()).isEqualTo("No. 120, Baseline Road, Colombo 09");
+        assertThat(response.getContent().get(0).getDestinationHubLocation())
+                .isEqualTo("No. 32, William Gopallawa Mawatha, Kandy");
 
         verify(parcelRepository, times(1)).findBySenderUserId(customerUserId, pageable);
         verify(parcelRepository, never()).findBySenderUserIdAndCurrentStatus(any(), any(), any());
@@ -120,6 +125,36 @@ class ParcelHistoryServiceTest {
     }
 
     @Test
+    @DisplayName("getCustomerOrders delegates trimmed search term to searchCustomerOrders query")
+    void getCustomerOrders_withSearch_queriesRepositoryWithTrimmedTerm() {
+        Page<Parcel> page = new PageImpl<>(List.of(mockParcel), pageable, 1);
+        when(parcelRepository.searchCustomerOrders(customerUserId, ParcelStatus.CREATED, "Kamal", pageable))
+                .thenReturn(page);
+
+        PagedOrderResponse<OrderSummaryDto> response =
+                historyService.getCustomerOrders(customerUserId, ParcelStatus.CREATED, "  Kamal  ", pageable);
+
+        assertThat(response.getContent()).hasSize(1);
+        verify(parcelRepository, times(1))
+                .searchCustomerOrders(customerUserId, ParcelStatus.CREATED, "Kamal", pageable);
+        verify(parcelRepository, never()).findBySenderUserId(any(), any());
+    }
+
+    @Test
+    @DisplayName("getCustomerOrders treats blank search as unset and falls back to findBySenderUserId")
+    void getCustomerOrders_withBlankSearch_ignoresSearch() {
+        Page<Parcel> page = new PageImpl<>(List.of(mockParcel), pageable, 1);
+        when(parcelRepository.findBySenderUserId(customerUserId, pageable)).thenReturn(page);
+
+        PagedOrderResponse<OrderSummaryDto> response =
+                historyService.getCustomerOrders(customerUserId, null, "   ", pageable);
+
+        assertThat(response.getContent()).hasSize(1);
+        verify(parcelRepository, times(1)).findBySenderUserId(customerUserId, pageable);
+        verify(parcelRepository, never()).searchCustomerOrders(any(), any(), any(), any());
+    }
+
+    @Test
     @DisplayName("getMerchantOrders throws IllegalArgumentException when merchantId is null")
     void getMerchantOrders_nullMerchantId_throwsException() {
         assertThatThrownBy(() -> historyService.getMerchantOrders(null, null, pageable))
@@ -137,6 +172,9 @@ class ParcelHistoryServiceTest {
         when(parcelRepository.countByMerchantIdAndCurrentStatus(merchantId, ParcelStatus.OUT_FOR_DELIVERY)).thenReturn(2L);
         when(parcelRepository.countByMerchantIdAndCurrentStatus(merchantId, ParcelStatus.DELIVERED)).thenReturn(18L);
         when(parcelRepository.countByMerchantIdAndCurrentStatus(merchantId, ParcelStatus.FAILED)).thenReturn(1L);
+        when(parcelRepository.countByMerchantIdAndCurrentStatus(merchantId, ParcelStatus.RETURNED_TO_SENDER)).thenReturn(2L);
+        when(parcelRepository.sumDiscountAmountByMerchantId(merchantId)).thenReturn(new BigDecimal("1830.00"));
+        mockParcel.setDiscountAmount(new BigDecimal("91.50"));
 
         MerchantOrderHistoryResponse response = historyService.getMerchantOrders(merchantId, null, pageable);
 
@@ -144,9 +182,11 @@ class ParcelHistoryServiceTest {
         assertThat(response.getTotalOrders()).isEqualTo(25L);
         assertThat(response.getInTransitCount()).isEqualTo(6L); // 4 IN_TRANSIT + 2 OUT_FOR_DELIVERY
         assertThat(response.getDeliveredCount()).isEqualTo(18L);
-        assertThat(response.getFailedCount()).isEqualTo(1L);
+        assertThat(response.getFailedCount()).isEqualTo(3L); // 1 FAILED + 2 RETURNED_TO_SENDER
+        assertThat(response.getTotalSavings()).isEqualByComparingTo("1830.00");
         assertThat(response.getOrders().getContent()).hasSize(1);
         assertThat(response.getOrders().getContent().get(0).getTrackingNumber()).isEqualTo("SD-20261107-7K9P2X");
+        assertThat(response.getOrders().getContent().get(0).getDiscountAmount()).isEqualByComparingTo("91.50");
 
         verify(parcelRepository, times(1)).findByMerchantId(merchantId, pageable);
         verify(parcelRepository, times(1)).countByMerchantId(merchantId);
@@ -167,6 +207,9 @@ class ParcelHistoryServiceTest {
         assertThat(response).isNotNull();
         assertThat(response.getOrders().getContent().get(0).getOriginZoneName()).isNull();
         assertThat(response.getOrders().getContent().get(0).getDestinationZoneName()).isNull();
+        // No recorded discounts: savings default to zero and the row discount stays null.
+        assertThat(response.getTotalSavings()).isEqualByComparingTo("0");
+        assertThat(response.getOrders().getContent().get(0).getDiscountAmount()).isNull();
     }
 }
 
