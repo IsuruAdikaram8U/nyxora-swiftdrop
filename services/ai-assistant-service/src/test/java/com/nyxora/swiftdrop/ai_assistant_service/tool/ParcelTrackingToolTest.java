@@ -113,19 +113,27 @@ class ParcelTrackingToolTest {
     }
 
     @Test
-    @DisplayName("Should reject non-customer roles (ADMIN, MERCHANT, COURIER, USER) before calling Parcel Service")
-    void shouldRejectNonCustomerRolesBeforeCallingParcelService() {
-        for (String role : List.of("ROLE_ADMIN", "ROLE_MERCHANT", "ROLE_COURIER", "USER", "CUSTOMER")) {
+    @DisplayName("Should allow any authenticated role (CUSTOMER, ADMIN, MERCHANT, COURIER, USER) to track a parcel")
+    void shouldAllowAllAuthenticatedRolesToTrackParcel() {
+        ParcelTrackingResponseDto backendResponse = new ParcelTrackingResponseDto(
+                "SD-20261107-7K9P2X", "IN_TRANSIT", "WP-COL-01", "Colombo Central",
+                "CP-KAN-01", "Kandy Metro", "K***l P***a", "07*****4567",
+                "No. ***, Kandy Road", new BigDecimal("2.50"), "MEDIUM",
+                Instant.parse("2026-11-07T09:00:00Z"), List.of()
+        );
+        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X")).thenReturn(Optional.of(backendResponse));
+
+        for (String role : List.of("ROLE_CUSTOMER", "ROLE_ADMIN", "ROLE_MERCHANT", "ROLE_COURIER", "USER")) {
             UserContextHolder.setContext(new UserIdentity("user-1", role, "user@swiftdrop.lk"));
 
             ParcelTrackingResult result = parcelTrackingTool.getParcelTracking("SD-20261107-7K9P2X");
 
             assertThat(result.status())
-                    .as("Expected UNAUTHORIZED for role %s", role)
-                    .isEqualTo(ToolResultStatus.UNAUTHORIZED);
-            assertThat(result.message()).contains("ROLE_CUSTOMER");
+                    .as("Expected SUCCESS for authenticated role %s", role)
+                    .isEqualTo(ToolResultStatus.SUCCESS);
+            assertThat(result.trackingNumber()).isEqualTo("SD-20261107-7K9P2X");
         }
-        verifyNoInteractions(parcelServiceClient);
+        verify(parcelServiceClient, times(5)).getTracking("SD-20261107-7K9P2X");
     }
 
     @Test

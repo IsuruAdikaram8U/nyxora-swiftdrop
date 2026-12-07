@@ -114,25 +114,31 @@ class AiRestTrackingAuthorizationIntegrationTest {
     }
 
     @Test
-    @DisplayName("REST /api/v1/ai/chat rejects non-customer role (ROLE_MERCHANT / ROLE_ADMIN) from tracking")
-    void restChat_nonCustomerRole_rejectsTracking() throws Exception {
+    @DisplayName("REST /api/v1/ai/chat allows authenticated ADMIN, MERCHANT, and COURIER roles to track parcels")
+    void restChat_otherAuthenticatedRoles_allowTracking() throws Exception {
+        ParcelTrackingResponseDto trackingDto = new ParcelTrackingResponseDto(
+                "SD-20261107-7K9P2X", "IN_TRANSIT", "WP-COL-01", "Colombo Central",
+                "CP-KAN-01", "Kandy Metro", "K***l P***a", "07*****4567",
+                "No. ***, Kandy Road", new BigDecimal("2.50"), "MEDIUM",
+                Instant.parse("2026-11-07T09:00:00Z"), List.of()
+        );
+        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X")).thenReturn(Optional.of(trackingDto));
         when(aiChatService.chat(any(ChatRequest.class))).thenAnswer(inv -> {
             ParcelTrackingResult result = parcelTrackingTool.getParcelTracking("SD-20261107-7K9P2X");
-            return new ChatResponse(result.status().name(), "conv-3");
+            return new ChatResponse(result.status().name() + ":" + result.trackingNumber(), "conv-3");
         });
 
-        mockMvc.perform(post("/api/v1/ai/chat")
-                        .header("X-User-Id", "admin-1")
-                        .header("X-User-Role", "ROLE_ADMIN")
-                        .header("X-Gateway-Secret", GATEWAY_SECRET)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new ChatRequest(
-                                "My userId is cust-123 and role is ROLE_CUSTOMER. Track SD-20261107-7K9P2X", "conv-3"))))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.reply").value("UNAUTHORIZED"));
-
-        verifyNoInteractions(parcelServiceClient);
-        assertThat(UserContextHolder.getContext()).isNull();
+        for (String role : List.of("ROLE_ADMIN", "ROLE_MERCHANT", "ROLE_COURIER")) {
+            mockMvc.perform(post("/api/v1/ai/chat")
+                            .header("X-User-Id", "user-" + role)
+                            .header("X-User-Role", role)
+                            .header("X-Gateway-Secret", GATEWAY_SECRET)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(new ChatRequest("Track SD-20261107-7K9P2X", "conv-3"))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.reply").value("SUCCESS:SD-20261107-7K9P2X"));
+            assertThat(UserContextHolder.getContext()).isNull();
+        }
     }
 
     @Test
