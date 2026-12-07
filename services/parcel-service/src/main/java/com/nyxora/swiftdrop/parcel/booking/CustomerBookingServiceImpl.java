@@ -18,10 +18,12 @@ import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteRequest;
 import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteResponse;
 import com.nyxora.swiftdrop.parcel.pricing.PricingEngine;
 import com.nyxora.swiftdrop.parcel.pricing.QuoteTier;
+import com.nyxora.swiftdrop.parcel.websocket.event.ParcelStatusChangedLocalEvent;
 import com.nyxora.swiftdrop.common.security.util.PiiMaskingUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.stereotype.Service;
@@ -47,6 +49,7 @@ public class CustomerBookingServiceImpl implements CustomerBookingService {
     private final ParcelStatusHistoryRepository parcelStatusHistoryRepository;
     private final TrackingNumberGenerator trackingNumberGenerator;
     private final RabbitTemplate rabbitTemplate;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     public ParcelQuoteResponse calculateQuote(ParcelQuoteRequest request) {
@@ -130,8 +133,10 @@ public class CustomerBookingServiceImpl implements CustomerBookingService {
         log.info("Successfully booked parcel id={}, trackingNumber={}, fee=LKR {}",
                 savedParcel.getId(), savedParcel.getTrackingNumber(), savedParcel.getEstimatedFee());
 
-        // 6. Asynchronously publish parcel.created domain event to RabbitMQ
+        // 6. Asynchronously publish parcel.created domain event to RabbitMQ & post-commit WebSocket signal
         publishParcelCreatedEvent(savedParcel, originZone.getId(), destZone.getId(), tier);
+        publishLocalWebSocketEvent(savedParcel, null, ParcelStatus.CREATED, "PARCEL_CREATED",
+                "Parcel booking confirmed and awaiting courier assignment.", originZone.getZoneName());
 
         // 7. Assemble response
         return BookingResponse.builder()
@@ -197,8 +202,38 @@ public class CustomerBookingServiceImpl implements CustomerBookingService {
 
         parcelStatusHistoryRepository.deleteByParcel_Id(parcelId);
         parcelRepository.delete(parcel);
+        String originZoneName = parcel.getOriginZone() != null ? parcel.getOriginZone().getZoneName() : "";
+        publishLocalWebSocketEvent(parcel, ParcelStatus.CREATED, ParcelStatus.RETURNED_TO_SENDER, "PARCEL_CANCELLED",
+                "Unassigned parcel booking was cancelled.", originZoneName);
         log.info("Cancelled unassigned CREATED parcel id={}, trackingNumber={}, requestedBy={}",
                 parcelId, parcel.getTrackingNumber(), requesterUserId);
+    }
+
+    private void publishLocalWebSocketEvent(Parcel parcel, ParcelStatus previousStatus, ParcelStatus newStatus,
+                                            String eventType, String description, String zoneName) {
+        if (eventPublisher == null) {
+            return;
+        }
+        try {
+            ParcelStatusChangedLocalEvent localEvent = ParcelStatusChangedLocalEvent.builder()
+                    .parcelId(parcel.getId())
+                    .trackingNumber(parcel.getTrackingNumber())
+                    .previousStatus(previousStatus)
+                    .newStatus(newStatus)
+                    .statusDescription(description)
+                    .currentZone(zoneName)
+                    .recipientName(parcel.getRecipientName())
+                    .deliveryNote(description)
+                    .timestamp(Instant.now())
+                    .assignedCourierId(parcel.getAssignedCourierId())
+                    .merchantId(parcel.getMerchantId())
+                    .eventType(eventType)
+                    .build();
+            eventPublisher.publishEvent(localEvent);
+        } catch (Exception ex) {
+            log.warn("Non-fatal: Failed to publish local WebSocket event for {}: {}",
+                    parcel.getTrackingNumber(), PiiMaskingUtil.maskText(ex.getMessage()));
+        }
     }
 
     private String normalizeOptional(String value) {

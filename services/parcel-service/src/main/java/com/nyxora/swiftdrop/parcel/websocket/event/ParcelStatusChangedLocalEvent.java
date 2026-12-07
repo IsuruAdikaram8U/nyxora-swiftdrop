@@ -9,7 +9,7 @@ import java.util.UUID;
 
 /**
  * Internal Spring application domain event published within parcel-service
- * when a courier status update or automated lifecycle transition occurs.
+ * when a parcel booking, dispatch assignment, cancellation, or courier status transition occurs.
  *
  * Processed by the post-commit transactional event listener to trigger
  * real-time WebSocket broadcasts only upon successful database commit.
@@ -25,6 +25,8 @@ public record ParcelStatusChangedLocalEvent(
         String recipientName,
         String deliveryNote,
         String proofPhotoUrl,
-        Instant timestamp
+        Instant timestamp,
+        UUID assignedCourierId,
+        UUID merchantId,
+        String eventType
 ) implements Serializable {}
-

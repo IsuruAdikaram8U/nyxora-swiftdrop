@@ -17,9 +17,11 @@ import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteRequest;
 import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteResponse;
 import com.nyxora.swiftdrop.parcel.pricing.PricingEngine;
 import com.nyxora.swiftdrop.parcel.pricing.QuoteTier;
+import com.nyxora.swiftdrop.parcel.websocket.event.ParcelStatusChangedLocalEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,6 +39,7 @@ public class MerchantOrderServiceImpl implements MerchantOrderService {
     private final ParcelStatusHistoryRepository parcelStatusHistoryRepository;
     private final TrackingNumberGenerator trackingNumberGenerator;
     private final RabbitTemplate rabbitTemplate;
+    private final ApplicationEventPublisher eventPublisher;
 
     /**
      * Any failure rolls back this order's writes. {@link BulkOrderServiceImpl} calls this inside a
@@ -111,8 +114,9 @@ public class MerchantOrderServiceImpl implements MerchantOrderService {
         log.info("[MerchantOrderService] Saved parcel id={}, trackingNumber={}, fee=LKR {}, discount=LKR {}",
                 savedParcel.getId(), savedParcel.getTrackingNumber(), savedParcel.getEstimatedFee(), quote.getDiscountAmount());
 
-        // 6. Asynchronously publish parcel.created event to RabbitMQ
+        // 6. Asynchronously publish parcel.created event to RabbitMQ & post-commit WebSocket signal
         publishParcelCreatedEvent(savedParcel, originZone.getId(), destZone.getId());
+        publishLocalCreatedEvent(savedParcel, originZone.getZoneName());
 
         // 7. Assemble response DTO
         return MerchantOrderResponse.builder()
@@ -162,6 +166,32 @@ public class MerchantOrderServiceImpl implements MerchantOrderService {
         } catch (Exception ex) {
             log.warn("[MerchantOrderService] Non-fatal: Failed to publish parcel.created event: {}",
                     PiiMaskingUtil.maskText(ex.getMessage()));
+        }
+    }
+
+    private void publishLocalCreatedEvent(Parcel parcel, String originZoneName) {
+        if (eventPublisher == null) {
+            return;
+        }
+        try {
+            ParcelStatusChangedLocalEvent localEvent = ParcelStatusChangedLocalEvent.builder()
+                    .parcelId(parcel.getId())
+                    .trackingNumber(parcel.getTrackingNumber())
+                    .previousStatus(null)
+                    .newStatus(ParcelStatus.CREATED)
+                    .statusDescription("Merchant B2B order created and awaiting courier assignment.")
+                    .currentZone(originZoneName)
+                    .recipientName(parcel.getRecipientName())
+                    .deliveryNote("Merchant order booked.")
+                    .timestamp(parcel.getCreatedAt() != null ? parcel.getCreatedAt() : Instant.now())
+                    .assignedCourierId(parcel.getAssignedCourierId())
+                    .merchantId(parcel.getMerchantId())
+                    .eventType("PARCEL_CREATED")
+                    .build();
+            eventPublisher.publishEvent(localEvent);
+        } catch (Exception ex) {
+            log.warn("[MerchantOrderService] Non-fatal: Failed to publish local WebSocket event for {}: {}",
+                    parcel.getTrackingNumber(), PiiMaskingUtil.maskText(ex.getMessage()));
         }
     }
 }
