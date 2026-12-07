@@ -40,3 +40,13 @@ export interface ParcelTrackingUpdate {
   proofPhotoUrl?: string | null;
   timestamp: string;
 }
+
+export interface PortalParcelUpdate {
+  eventType: string;
+  parcelId?: string | null;
+  trackingNumber: string;
+  previousStatus?: ParcelStatus | null;
+  currentStatus?: ParcelStatus | null;
+  currentZone?: string | null;
+  timestamp: string;
+}

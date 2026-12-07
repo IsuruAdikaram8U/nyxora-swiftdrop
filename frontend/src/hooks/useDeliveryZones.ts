@@ -3,8 +3,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { DeliveryZone } from '@/types/booking';
 import { getDeliveryZones } from '@/services/zoneService';
+import { useToast } from '@/components/layout/ToastContext';
 
 export function useDeliveryZones() {
+  const toast = useToast();
   const [zones, setZones] = useState<DeliveryZone[]>([]);
   const [loadingZones, setLoadingZones] = useState<boolean>(true);
   const [zoneError, setZoneError] = useState<string | null>(null);
@@ -17,11 +19,13 @@ export function useDeliveryZones() {
       setZones(data);
     } catch (err: unknown) {
       console.error('Failed to retrieve delivery zones from logistics service:', err);
-      setZoneError('Unable to load active delivery zones. Please verify network connectivity.');
+      const errMsg = 'Unable to load active delivery zones. Please verify network connectivity.';
+      setZoneError(errMsg);
+      toast.error(errMsg);
     } finally {
       setLoadingZones(false);
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {

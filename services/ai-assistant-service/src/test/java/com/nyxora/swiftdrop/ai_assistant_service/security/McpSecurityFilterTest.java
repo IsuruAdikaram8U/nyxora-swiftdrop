@@ -225,4 +225,49 @@ class McpSecurityFilterTest {
         assertThat(capturedIdentity.get().role()).isEqualTo("USER");
         assertThat(capturedIdentity.get().email()).isNull();
     }
+
+    @Test
+    @DisplayName("Should reject spoofed gateway headers on /mcp when X-Gateway-Secret is missing or wrong")
+    void shouldRejectSpoofedGatewayHeadersWhenSecretConfigured() throws ServletException, IOException {
+        McpSecurityFilter strictFilter = new McpSecurityFilter(TEST_SECRET, "expected-gateway-secret");
+
+        MockHttpServletRequest missingSecretReq = new MockHttpServletRequest("POST", "/mcp");
+        missingSecretReq.addHeader("X-User-Id", "spoofed-user");
+        missingSecretReq.addHeader("X-User-Role", "ROLE_ADMIN");
+        MockHttpServletResponse missingSecretRes = new MockHttpServletResponse();
+        strictFilter.doFilter(missingSecretReq, missingSecretRes, mock(FilterChain.class));
+        assertThat(missingSecretRes.getStatus()).isEqualTo(401);
+        assertThat(UserContextHolder.getContext()).isNull();
+
+        MockHttpServletRequest wrongSecretReq = new MockHttpServletRequest("POST", "/mcp");
+        wrongSecretReq.addHeader("X-User-Id", "spoofed-user");
+        wrongSecretReq.addHeader("X-Gateway-Secret", "wrong-secret");
+        MockHttpServletResponse wrongSecretRes = new MockHttpServletResponse();
+        strictFilter.doFilter(wrongSecretReq, wrongSecretRes, mock(FilterChain.class));
+        assertThat(wrongSecretRes.getStatus()).isEqualTo(401);
+        assertThat(UserContextHolder.getContext()).isNull();
+    }
+
+    @Test
+    @DisplayName("Should accept gateway headers on /mcp when valid X-Gateway-Secret is provided and clear context")
+    void shouldAcceptGatewayHeadersWithValidSecretAndMerchantId() throws ServletException, IOException {
+        McpSecurityFilter strictFilter = new McpSecurityFilter(TEST_SECRET, "expected-gateway-secret");
+
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/mcp/message");
+        request.addHeader("X-User-Id", "merchant-user-1");
+        request.addHeader("X-User-Role", "ROLE_MERCHANT");
+        request.addHeader("X-Merchant-Id", "merchant-entity-99");
+        request.addHeader("X-Gateway-Secret", "expected-gateway-secret");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        AtomicReference<UserIdentity> captured = new AtomicReference<>();
+        strictFilter.doFilter(request, response, (req, res) -> captured.set(UserContextHolder.getContext()));
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(captured.get()).isNotNull();
+        assertThat(captured.get().userId()).isEqualTo("merchant-user-1");
+        assertThat(captured.get().role()).isEqualTo("ROLE_MERCHANT");
+        assertThat(captured.get().merchantId()).isEqualTo("merchant-entity-99");
+        assertThat(UserContextHolder.getContext()).isNull();
+    }
 }

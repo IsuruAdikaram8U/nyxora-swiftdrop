@@ -14,7 +14,9 @@ import {
   Truck,
 } from 'lucide-react';
 import AppShell from '@/components/layout/AppShell';
+import LiveConnectionBadge from '@/components/tracking/LiveConnectionBadge';
 import { api } from '@/lib/api';
+import { useStompTopic } from '@/lib/websocket';
 
 type ParcelStatus =
   | 'CREATED'
@@ -97,6 +99,24 @@ export default function MerchantOrdersPage() {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [merchantId, setMerchantId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get<{ merchantId?: string }>('/api/v1/auth/merchant/profile')
+      .then((res) => {
+        if (!cancelled && res.data?.merchantId) {
+          setMerchantId(res.data.merchantId);
+        }
+      })
+      .catch(() => {
+        // Non-fatal: orders table still works with manual Refresh if profile lookup fails.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const requestOrders = useCallback(() => {
     return api.get<MerchantOrderResponse>('/api/v1/parcels/merchant/orders', {
@@ -137,6 +157,22 @@ export default function MerchantOrdersPage() {
     };
   }, [requestOrders]);
 
+  const handleLiveOrderUpdate = useCallback(() => {
+    requestOrders()
+      .then((response) => {
+        setData(response.data);
+        setError(null);
+      })
+      .catch(() => {
+        // Keep current visible orders if a background live refresh fails transiently.
+      });
+  }, [requestOrders]);
+
+  const merchantTopic = merchantId
+    ? `/topic/merchants/${encodeURIComponent(merchantId)}`
+    : null;
+  const liveConnectionStatus = useStompTopic(merchantTopic, handleLiveOrderUpdate);
+
   const filteredOrders = useMemo(() => {
     const query = search.trim().toLowerCase();
     const orders = data?.orders.content ?? [];
@@ -172,7 +208,8 @@ export default function MerchantOrdersPage() {
             <h1 className="text-3xl font-black tracking-tight text-slate-950">Merchant Orders</h1>
             <p className="mt-2 text-sm text-slate-600">Monitor every parcel created through the dashboard, CSV ingestion, or M2M API.</p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <LiveConnectionBadge status={liveConnectionStatus} />
             <button onClick={loadOrders} disabled={loading} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
             </button>

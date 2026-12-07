@@ -3,6 +3,9 @@ package com.nyxora.swiftdrop.ai_assistant_service.tool;
 import com.nyxora.swiftdrop.ai_assistant_service.client.ParcelServiceClient;
 import com.nyxora.swiftdrop.ai_assistant_service.dto.tracking.ParcelTrackingResponseDto;
 import com.nyxora.swiftdrop.ai_assistant_service.dto.tracking.TrackingTimelineEventDto;
+import com.nyxora.swiftdrop.ai_assistant_service.security.UserContextHolder;
+import com.nyxora.swiftdrop.ai_assistant_service.security.UserIdentity;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -21,11 +24,19 @@ class ParcelTrackingToolTest {
 
     private ParcelServiceClient parcelServiceClient;
     private ParcelTrackingTool parcelTrackingTool;
+    private static final UserIdentity DEFAULT_CALLER =
+            new UserIdentity("user-customer-a", "ROLE_CUSTOMER", "customerA@swiftdrop.lk");
 
     @BeforeEach
     void setUp() {
         parcelServiceClient = mock(ParcelServiceClient.class);
         parcelTrackingTool = new ParcelTrackingTool(parcelServiceClient);
+        UserContextHolder.setContext(DEFAULT_CALLER);
+    }
+
+    @AfterEach
+    void tearDown() {
+        UserContextHolder.clear();
     }
 
     @Test
@@ -55,7 +66,8 @@ class ParcelTrackingToolTest {
     @Test
     @DisplayName("Should return INVALID_INPUT when parcel is not found in parcel service")
     void shouldReturnInvalidInputWhenParcelNotFound() {
-        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X")).thenReturn(Optional.empty());
+        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X"))
+                .thenReturn(Optional.empty());
 
         ParcelTrackingResult result = parcelTrackingTool.getParcelTracking("sd-20261107-7k9p2x");
 
@@ -74,6 +86,49 @@ class ParcelTrackingToolTest {
 
         assertThat(result.status()).isEqualTo(ToolResultStatus.UNAVAILABLE);
         assertThat(result.message()).contains("temporarily unavailable");
+    }
+
+    @Test
+    @DisplayName("Should allow unauthenticated public caller to track a parcel with sanitized output")
+    void shouldAllowUnauthenticatedPublicCallerToTrackParcel() {
+        UserContextHolder.clear();
+        ParcelTrackingResponseDto backendResponse = new ParcelTrackingResponseDto(
+                "SD-20261107-7K9P2X", "IN_TRANSIT", "WP-COL-01", "Colombo Central",
+                "CP-KAN-01", "Kandy Metro", "K***l P***a", "07*****4567",
+                "No. ***, Kandy Road", new BigDecimal("2.50"), "MEDIUM",
+                Instant.parse("2026-11-07T09:00:00Z"), List.of()
+        );
+        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X")).thenReturn(Optional.of(backendResponse));
+
+        ParcelTrackingResult result = parcelTrackingTool.getParcelTracking("SD-20261107-7K9P2X");
+
+        assertThat(result.status()).isEqualTo(ToolResultStatus.SUCCESS);
+        assertThat(result.trackingNumber()).isEqualTo("SD-20261107-7K9P2X");
+        verify(parcelServiceClient).getTracking("SD-20261107-7K9P2X");
+    }
+
+    @Test
+    @DisplayName("Should allow any authenticated role (CUSTOMER, ADMIN, MERCHANT, COURIER, USER) to track a parcel")
+    void shouldAllowAllAuthenticatedRolesToTrackParcel() {
+        ParcelTrackingResponseDto backendResponse = new ParcelTrackingResponseDto(
+                "SD-20261107-7K9P2X", "IN_TRANSIT", "WP-COL-01", "Colombo Central",
+                "CP-KAN-01", "Kandy Metro", "K***l P***a", "07*****4567",
+                "No. ***, Kandy Road", new BigDecimal("2.50"), "MEDIUM",
+                Instant.parse("2026-11-07T09:00:00Z"), List.of()
+        );
+        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X")).thenReturn(Optional.of(backendResponse));
+
+        for (String role : List.of("ROLE_CUSTOMER", "ROLE_ADMIN", "ROLE_MERCHANT", "ROLE_COURIER", "USER")) {
+            UserContextHolder.setContext(new UserIdentity("user-1", role, "user@swiftdrop.lk"));
+
+            ParcelTrackingResult result = parcelTrackingTool.getParcelTracking("SD-20261107-7K9P2X");
+
+            assertThat(result.status())
+                    .as("Expected SUCCESS for authenticated role %s", role)
+                    .isEqualTo(ToolResultStatus.SUCCESS);
+            assertThat(result.trackingNumber()).isEqualTo("SD-20261107-7K9P2X");
+        }
+        verify(parcelServiceClient, times(5)).getTracking("SD-20261107-7K9P2X");
     }
 
     @Test
@@ -106,7 +161,8 @@ class ParcelTrackingToolTest {
                 List.of(milestone1, milestone2)
         );
 
-        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X")).thenReturn(Optional.of(backendResponse));
+        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X"))
+                .thenReturn(Optional.of(backendResponse));
 
         ParcelTrackingResult result = parcelTrackingTool.getParcelTracking("SD-20261107-7K9P2X");
 
@@ -154,7 +210,8 @@ class ParcelTrackingToolTest {
                 List.of(milestone)
         );
 
-        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X")).thenReturn(Optional.of(backendResponse));
+        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X"))
+                .thenReturn(Optional.of(backendResponse));
 
         ParcelTrackingResult result = parcelTrackingTool.getParcelTracking("SD-20261107-7K9P2X");
 
@@ -196,7 +253,8 @@ class ParcelTrackingToolTest {
                 List.of(nullNoteEvent, blankNoteEvent)
         );
 
-        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X")).thenReturn(Optional.of(backendResponse));
+        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X"))
+                .thenReturn(Optional.of(backendResponse));
 
         ParcelTrackingResult result = parcelTrackingTool.getParcelTracking("SD-20261107-7K9P2X");
 
@@ -226,7 +284,8 @@ class ParcelTrackingToolTest {
                 null
         );
 
-        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X")).thenReturn(Optional.of(backendResponse));
+        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X"))
+                .thenReturn(Optional.of(backendResponse));
 
         ParcelTrackingResult result = parcelTrackingTool.getParcelTracking("SD-20261107-7K9P2X");
 
@@ -244,18 +303,16 @@ class ParcelTrackingToolTest {
     }
 
     @Test
-    @DisplayName("Should log and proceed when caller identity is present in UserContextHolder")
+    @DisplayName("Should allow ROLE_CUSTOMER and proceed when caller identity is present in UserContextHolder")
     void shouldLogAndProceedWhenCallerIdentityPresent() {
-        com.nyxora.swiftdrop.ai_assistant_service.security.UserContextHolder.setContext(
-                new com.nyxora.swiftdrop.ai_assistant_service.security.UserIdentity("user-1", "CUSTOMER", "user@test.com")
+        UserContextHolder.setContext(
+                new UserIdentity("user-1", "ROLE_CUSTOMER", "user@test.com")
         );
-        try {
-            when(parcelServiceClient.getTracking("SD-20261107-7K9P2X")).thenReturn(Optional.empty());
-            ParcelTrackingResult result = parcelTrackingTool.getParcelTracking("SD-20261107-7K9P2X");
-            assertThat(result.status()).isEqualTo(ToolResultStatus.INVALID_INPUT);
-        } finally {
-            com.nyxora.swiftdrop.ai_assistant_service.security.UserContextHolder.clear();
-        }
+        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X"))
+                .thenReturn(Optional.empty());
+        ParcelTrackingResult result = parcelTrackingTool.getParcelTracking("SD-20261107-7K9P2X");
+        assertThat(result.status()).isEqualTo(ToolResultStatus.INVALID_INPUT);
+        verify(parcelServiceClient).getTracking("SD-20261107-7K9P2X");
     }
 
     @Test
@@ -277,7 +334,8 @@ class ParcelTrackingToolTest {
                 List.of(new TrackingTimelineEventDto(null, Instant.now(), null))
         );
 
-        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X")).thenReturn(Optional.of(backendResponse));
+        when(parcelServiceClient.getTracking("SD-20261107-7K9P2X"))
+                .thenReturn(Optional.of(backendResponse));
 
         ParcelTrackingResult result = parcelTrackingTool.getParcelTracking("SD-20261107-7K9P2X");
 

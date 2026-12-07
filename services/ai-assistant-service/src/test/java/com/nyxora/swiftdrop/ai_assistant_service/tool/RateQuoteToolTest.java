@@ -62,6 +62,12 @@ class RateQuoteToolTest {
         RateQuoteResult negativeWeight = rateQuoteTool.calculateRateQuote(-2.5, "Colombo", "Kandy", "MEDIUM");
         assertThat(negativeWeight.status()).isEqualTo(ToolResultStatus.INVALID_INPUT);
 
+        RateQuoteResult notANumberWeight = rateQuoteTool.calculateRateQuote(Double.NaN, "Colombo", "Kandy", "MEDIUM");
+        assertThat(notANumberWeight.status()).isEqualTo(ToolResultStatus.INVALID_INPUT);
+
+        RateQuoteResult infiniteWeight = rateQuoteTool.calculateRateQuote(Double.POSITIVE_INFINITY, "Colombo", "Kandy", "MEDIUM");
+        assertThat(infiniteWeight.status()).isEqualTo(ToolResultStatus.INVALID_INPUT);
+
         verifyNoInteractions(deliveryZoneResolver, parcelServiceClient);
     }
 
@@ -222,7 +228,7 @@ class RateQuoteToolTest {
         RateQuoteResult result = rateQuoteTool.calculateRateQuote(5.0, "Colombo", "Kandy", "LARGE");
 
         assertThat(result.status()).isEqualTo(ToolResultStatus.INVALID_INPUT);
-        assertThat(result.message()).contains("cannot currently be quoted. No pricing rule exists");
+        assertThat(result.message()).contains("cannot calculate a delivery quote between");
     }
 
     @Test

@@ -889,4 +889,34 @@ class CustomerParcelControllerTest {
 
         verify(parcelHistoryService, never()).getMerchantOrders(any(), any(), any());
     }
+
+    @Test
+    @DisplayName("POST /api/v1/parcels/book returns 422 with fieldErrors for digits-only name, zeroed phone, short address, and overweight parcel")
+    void bookParcel_strictFieldValidations_returns422WithAllFieldErrors() throws Exception {
+        UUID userId = UUID.randomUUID();
+
+        CustomerBookingRequest invalidPayload = CustomerBookingRequest.builder()
+                .originZoneId(1)
+                .destinationZoneId(2)
+                .pickupAddress("abc")
+                .dropoffAddress("xy")
+                .recipientName("123123")
+                .recipientPhone("0000000000")
+                .weightKg(new BigDecimal("45.00"))
+                .parcelSize(ParcelSize.MEDIUM)
+                .tier(QuoteTier.STANDARD)
+                .build();
+
+        mockMvc.perform(post("/api/v1/parcels/book")
+                        .header("X-User-Id", userId.toString())
+                        .header("X-User-Role", "ROLE_CUSTOMER")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(invalidPayload)))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.fieldErrors.pickupAddress").exists())
+                .andExpect(jsonPath("$.fieldErrors.dropoffAddress").exists())
+                .andExpect(jsonPath("$.fieldErrors.recipientName").exists())
+                .andExpect(jsonPath("$.fieldErrors.recipientPhone").exists())
+                .andExpect(jsonPath("$.fieldErrors.weightKg").exists());
+    }
 }

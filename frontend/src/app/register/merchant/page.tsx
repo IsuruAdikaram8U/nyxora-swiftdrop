@@ -41,7 +41,27 @@ type ApiErrorPayload = {
   detail?: string;
   message?: string;
   errors?: Record<string, string>;
+  fieldErrors?: Record<string, string>;
 };
+
+const FIELD_ORDER: FieldName[] = [
+  'fullName',
+  'email',
+  'phoneNumber',
+  'businessName',
+  'registrationNumber',
+  'vehicleType',
+  'licensePlate',
+  'password',
+  'confirmPassword',
+];
+
+const SRI_LANKAN_PHONE_REGEX = /^(?:\+94|0)[1-9][0-9]{8}$/;
+const PERSON_NAME_REGEX = /^(?=.*[A-Za-z])[A-Za-z\s.'-]{2,150}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/;
+const STRONG_PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,100}$/;
+const BUSINESS_REG_REGEX = /^[A-Za-z0-9][A-Za-z0-9/-]{2,99}$/;
+const LICENSE_PLATE_REGEX = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9 -]{4,20}$/;
 
 const initialValues: FormValues = {
   fullName: '',
@@ -91,49 +111,150 @@ function getErrorPayload(error: unknown): {
   };
 }
 
+function validatePhoneNumber(raw: string): string | undefined {
+  const phoneNumber = raw.trim();
+  if (!phoneNumber) {
+    return 'Phone number is required.';
+  }
+  if (!/^\+?[0-9]+$/.test(phoneNumber)) {
+    return 'Phone number must contain digits only (no letters, spaces, or symbols).';
+  }
+  if (phoneNumber.startsWith('+')) {
+    if (!phoneNumber.startsWith('+94')) {
+      return 'Enter a Sri Lankan phone number starting with 0 (10 digits) or +94.';
+    }
+    if (phoneNumber.length > 12) {
+      return 'International Sri Lankan phone numbers cannot exceed 9 digits after +94 (e.g. +94771234567).';
+    }
+    if (phoneNumber.length < 12) {
+      return 'Use +94 followed by 9 digits (e.g. +94771234567).';
+    }
+  } else {
+    if (!phoneNumber.startsWith('0')) {
+      return 'Phone number must start with 0 and be 10 digits (e.g. 0771234567).';
+    }
+    if (phoneNumber.length > 10) {
+      return 'Phone number cannot exceed 10 digits (e.g. 0771234567).';
+    }
+    if (phoneNumber.length < 10) {
+      return 'Phone number must be 10 digits starting with 0 (e.g. 0771234567).';
+    }
+  }
+  if (!SRI_LANKAN_PHONE_REGEX.test(phoneNumber)) {
+    return 'Enter a valid 10-digit Sri Lankan phone number (e.g. 0771234567 or +94771234567).';
+  }
+  return undefined;
+}
+
 function validate(values: FormValues, role: RegistrationRole): FieldErrors {
   const errors: FieldErrors = {};
   const fullName = values.fullName.trim();
   const email = values.email.trim();
-  const phoneNumber = values.phoneNumber.trim();
   const businessName = values.businessName.trim();
   const registrationNumber = values.registrationNumber.trim();
   const licensePlate = values.licensePlate.trim();
 
-  if (!fullName) errors.fullName = 'Contact person full name is required.';
-  else if (fullName.length > 150) errors.fullName = 'Full name must be 150 characters or fewer.';
+  if (!fullName) {
+    errors.fullName = 'Contact person full name is required.';
+  } else if (fullName.length < 2) {
+    errors.fullName = 'Full name must be at least 2 characters.';
+  } else if (fullName.length > 150) {
+    errors.fullName = 'Full name must be 150 characters or fewer.';
+  } else if (!PERSON_NAME_REGEX.test(fullName)) {
+    errors.fullName = 'Full name must contain valid letters (numbers-only or symbols are not allowed).';
+  }
 
-  if (!email) errors.email = 'Email address is required.';
-  else if (email.length > 255) errors.email = 'Email address must be 255 characters or fewer.';
-  else if (!/^\S+@\S+\.\S+$/.test(email)) errors.email = 'Enter a valid email address.';
+  if (!email) {
+    errors.email = 'Email address is required.';
+  } else if (email.length > 255) {
+    errors.email = 'Email address must be 255 characters or fewer.';
+  } else if (!EMAIL_REGEX.test(email)) {
+    errors.email = 'Enter a valid email address (e.g. name@example.com).';
+  }
 
-  if (!values.password) errors.password = 'Password is required.';
-  else if (values.password.length < 8) errors.password = 'Password must be at least 8 characters.';
-  else if (values.password.length > 100) errors.password = 'Password must be 100 characters or fewer.';
+  const phoneError = validatePhoneNumber(values.phoneNumber);
+  if (phoneError) {
+    errors.phoneNumber = phoneError;
+  }
 
-  if (!values.confirmPassword) errors.confirmPassword = 'Please confirm your password.';
-  else if (values.password !== values.confirmPassword) errors.confirmPassword = 'Passwords must match.';
+  if (!values.password) {
+    errors.password = 'Password is required.';
+  } else if (values.password.length < 8) {
+    errors.password = 'Password must be at least 8 characters.';
+  } else if (values.password.length > 100) {
+    errors.password = 'Password must be 100 characters or fewer.';
+  } else if (!STRONG_PASSWORD_REGEX.test(values.password)) {
+    errors.password =
+      'Password must include uppercase, lowercase, a number, and a special character.';
+  }
 
-  if (!phoneNumber) errors.phoneNumber = 'Phone number is required.';
-  else if (phoneNumber.length > 20) errors.phoneNumber = 'Phone number must be 20 characters or fewer.';
+  if (!values.confirmPassword) {
+    errors.confirmPassword = 'Please confirm your password.';
+  } else if (values.password !== values.confirmPassword) {
+    errors.confirmPassword = 'Passwords must match.';
+  }
 
   if (role === 'MERCHANT') {
-    if (!businessName) errors.businessName = 'Business name is required.';
-    else if (businessName.length > 200) errors.businessName = 'Business name must be 200 characters or fewer.';
+    if (!businessName) {
+      errors.businessName = 'Business name is required.';
+    } else if (businessName.length < 2) {
+      errors.businessName = 'Business name must be at least 2 characters.';
+    } else if (businessName.length > 200) {
+      errors.businessName = 'Business name must be 200 characters or fewer.';
+    } else if (!/[A-Za-z]/.test(businessName)) {
+      errors.businessName = 'Business name must include valid letters.';
+    }
 
-    if (!registrationNumber) errors.registrationNumber = 'Business registration number is required.';
-    else if (registrationNumber.length > 100) {
+    if (!registrationNumber) {
+      errors.registrationNumber = 'Business registration number is required.';
+    } else if (registrationNumber.length < 3) {
+      errors.registrationNumber = 'Registration number must be at least 3 characters.';
+    } else if (registrationNumber.length > 100) {
       errors.registrationNumber = 'Registration number must be 100 characters or fewer.';
+    } else if (!BUSINESS_REG_REGEX.test(registrationNumber)) {
+      errors.registrationNumber =
+        'Use 3–100 letters or numbers (hyphens and slashes allowed, e.g. PV-2026-001).';
     }
   }
 
   if (role === 'COURIER') {
-    if (!values.vehicleType) errors.vehicleType = 'Vehicle type is required.';
-    if (!licensePlate) errors.licensePlate = 'Vehicle license plate number is required.';
-    else if (licensePlate.length > 50) errors.licensePlate = 'License plate must be 50 characters or fewer.';
+    if (!values.vehicleType) {
+      errors.vehicleType = 'Vehicle type is required.';
+    }
+    if (!licensePlate) {
+      errors.licensePlate = 'Vehicle license plate number is required.';
+    } else if (licensePlate.length > 20) {
+      errors.licensePlate = 'License plate must be 20 characters or fewer.';
+    } else if (!LICENSE_PLATE_REGEX.test(licensePlate)) {
+      errors.licensePlate =
+        'Enter a valid vehicle license plate with letters and numbers (e.g. WP-CA-1234).';
+    }
   }
 
   return errors;
+}
+
+function getImmediateFormatError(field: FieldName, value: string): string | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+
+  if (field === 'fullName' && !/^[A-Za-z\s.'-]+$/.test(trimmed)) {
+    return 'Full name must contain valid letters (numbers or special symbols are not allowed).';
+  }
+
+  if (field === 'phoneNumber') {
+    if (!/^\+?[0-9]+$/.test(trimmed)) {
+      return 'Phone number must contain digits only (no letters, spaces, or symbols).';
+    }
+    if (!trimmed.startsWith('+') && trimmed.length > 10) {
+      return 'Phone number cannot exceed 10 digits (e.g. 0771234567).';
+    }
+    if (trimmed.startsWith('+') && trimmed.length > 12) {
+      return 'International Sri Lankan phone numbers cannot exceed 9 digits after +94 (e.g. +94771234567).';
+    }
+  }
+
+  return undefined;
 }
 
 export default function MerchantRegistrationPage() {
@@ -151,13 +272,46 @@ export default function MerchantRegistrationPage() {
 
   const updateField = (field: FieldName, value: string) => {
     setValues((current) => ({ ...current, [field]: value }));
+    const immediateError = getImmediateFormatError(field, value);
     setFieldErrors((current) => {
+      if (immediateError) {
+        return { ...current, [field]: immediateError };
+      }
       if (!current[field]) return current;
       const next = { ...current };
       delete next[field];
       return next;
     });
     setFormError(null);
+  };
+
+  const handleFieldBlur = (field: FieldName) => {
+    let currentValues = values;
+    if (field === 'phoneNumber') {
+      const normalizedPhone = values.phoneNumber.trim().replace(/[\s-]+/g, '');
+      if (normalizedPhone !== values.phoneNumber && SRI_LANKAN_PHONE_REGEX.test(normalizedPhone)) {
+        currentValues = { ...values, phoneNumber: normalizedPhone };
+        setValues(currentValues);
+      }
+    } else if (field === 'licensePlate' && values.licensePlate.trim()) {
+      const upperPlate = values.licensePlate.trim().toUpperCase();
+      if (upperPlate !== values.licensePlate) {
+        currentValues = { ...values, licensePlate: upperPlate };
+        setValues(currentValues);
+      }
+    }
+
+    const errors = validate(currentValues, role);
+    setFieldErrors((prev) => {
+      const fieldError = errors[field];
+      if (!fieldError) {
+        if (!prev[field]) return prev;
+        const next = { ...prev };
+        delete next[field];
+        return next;
+      }
+      return { ...prev, [field]: fieldError };
+    });
   };
 
   const handleRoleChange = (nextRole: RegistrationRole) => {
@@ -171,9 +325,20 @@ export default function MerchantRegistrationPage() {
     if (isSubmitting) return;
 
     const errors = validate(values, role);
-    if (Object.keys(errors).length > 0) {
+    const failingFields = FIELD_ORDER.filter((field) => Boolean(errors[field]));
+    if (failingFields.length > 0) {
       setFieldErrors(errors);
       setFormError('Please correct the highlighted fields and try again.');
+      const firstField = failingFields[0];
+      const firstMessage = errors[firstField] || 'Please correct the highlighted fields.';
+      if (typeof document !== 'undefined') {
+        document.getElementById(firstField)?.focus();
+      }
+      showError(
+        failingFields.length === 1
+          ? firstMessage
+          : `Please fix ${failingFields.length} highlighted fields (${firstMessage})`
+      );
       return;
     }
 
@@ -199,7 +364,7 @@ export default function MerchantRegistrationPage() {
         await api.post('/api/v1/auth/register/courier', {
           ...commonPayload,
           vehicleType: values.vehicleType,
-          licensePlate: values.licensePlate.trim(),
+          licensePlate: values.licensePlate.trim().toUpperCase(),
         });
       } else {
         await api.post('/api/v1/auth/register/customer', commonPayload);
@@ -214,9 +379,10 @@ export default function MerchantRegistrationPage() {
     } catch (error: unknown) {
       const { status, payload } = getErrorPayload(error);
       const backendFieldErrors: FieldErrors = {};
+      const rawErrors = payload.errors ?? payload.fieldErrors;
 
-      if (payload.errors) {
-        Object.entries(payload.errors).forEach(([field, message]) => {
+      if (rawErrors) {
+        Object.entries(rawErrors).forEach(([field, message]) => {
           if (field in initialValues) backendFieldErrors[field as FieldName] = message;
         });
       }
@@ -347,10 +513,12 @@ export default function MerchantRegistrationPage() {
                     label={fieldLabels.fullName}
                     value={values.fullName}
                     error={fieldErrors.fullName}
+                    placeholder="Nadeesha Perera"
                     icon={<UserRound className="h-4 w-4" aria-hidden="true" />}
                     autoComplete="name"
                     maxLength={150}
                     onChange={(value) => updateField('fullName', value)}
+                    onBlur={() => handleFieldBlur('fullName')}
                   />
                   <InputField
                     id="email"
@@ -358,10 +526,12 @@ export default function MerchantRegistrationPage() {
                     type="email"
                     value={values.email}
                     error={fieldErrors.email}
+                    placeholder="name@example.com"
                     icon={<Mail className="h-4 w-4" aria-hidden="true" />}
                     autoComplete="email"
                     maxLength={255}
                     onChange={(value) => updateField('email', value)}
+                    onBlur={() => handleFieldBlur('email')}
                   />
                   <InputField
                     id="phoneNumber"
@@ -369,11 +539,13 @@ export default function MerchantRegistrationPage() {
                     type="tel"
                     value={values.phoneNumber}
                     error={fieldErrors.phoneNumber}
+                    placeholder="0771234567"
                     icon={<Phone className="h-4 w-4" aria-hidden="true" />}
                     autoComplete="tel"
                     inputMode="tel"
-                    maxLength={20}
+                    maxLength={15}
                     onChange={(value) => updateField('phoneNumber', value)}
+                    onBlur={() => handleFieldBlur('phoneNumber')}
                   />
                   {role === 'MERCHANT' && (
                     <InputField
@@ -381,10 +553,12 @@ export default function MerchantRegistrationPage() {
                       label={fieldLabels.businessName}
                       value={values.businessName}
                       error={fieldErrors.businessName}
+                      placeholder="Island Goods (Pvt) Ltd"
                       icon={<Building2 className="h-4 w-4" aria-hidden="true" />}
                       autoComplete="organization"
                       maxLength={200}
                       onChange={(value) => updateField('businessName', value)}
+                      onBlur={() => handleFieldBlur('businessName')}
                     />
                   )}
                 </div>
@@ -395,9 +569,11 @@ export default function MerchantRegistrationPage() {
                     label={fieldLabels.registrationNumber}
                     value={values.registrationNumber}
                     error={fieldErrors.registrationNumber}
+                    placeholder="PV-2026-001"
                     icon={<FileText className="h-4 w-4" aria-hidden="true" />}
                     maxLength={100}
                     onChange={(value) => updateField('registrationNumber', value)}
+                    onBlur={() => handleFieldBlur('registrationNumber')}
                   />
                 )}
 
@@ -409,6 +585,7 @@ export default function MerchantRegistrationPage() {
                       value={values.vehicleType}
                       error={fieldErrors.vehicleType}
                       onChange={(value) => updateField('vehicleType', value)}
+                      onBlur={() => handleFieldBlur('vehicleType')}
                       options={[
                         { value: 'MOTORCYCLE', label: 'Motorcycle / scooter' },
                         { value: 'THREE_WHEELER', label: 'Three-wheeler / tuk-tuk' },
@@ -421,9 +598,11 @@ export default function MerchantRegistrationPage() {
                       label={fieldLabels.licensePlate}
                       value={values.licensePlate}
                       error={fieldErrors.licensePlate}
+                      placeholder="WP-CA-1234"
                       icon={<Truck className="h-4 w-4" aria-hidden="true" />}
-                      maxLength={50}
+                      maxLength={20}
                       onChange={(value) => updateField('licensePlate', value)}
+                      onBlur={() => handleFieldBlur('licensePlate')}
                     />
                   </div>
                 )}
@@ -438,6 +617,7 @@ export default function MerchantRegistrationPage() {
                     autoComplete="new-password"
                     onToggle={() => setShowPassword((visible) => !visible)}
                     onChange={(value) => updateField('password', value)}
+                    onBlur={() => handleFieldBlur('password')}
                   />
                   <PasswordField
                     id="confirmPassword"
@@ -448,6 +628,7 @@ export default function MerchantRegistrationPage() {
                     autoComplete="new-password"
                     onToggle={() => setShowConfirmPassword((visible) => !visible)}
                     onChange={(value) => updateField('confirmPassword', value)}
+                    onBlur={() => handleFieldBlur('confirmPassword')}
                   />
                 </div>
 
@@ -500,12 +681,14 @@ type InputFieldProps = {
   label: string;
   value: string;
   error?: string;
+  placeholder?: string;
   type?: 'text' | 'email' | 'tel';
   icon: React.ReactNode;
   autoComplete?: string;
   inputMode?: 'text' | 'tel';
   maxLength: number;
   onChange: (value: string) => void;
+  onBlur?: () => void;
 };
 
 function InputField({
@@ -513,12 +696,14 @@ function InputField({
   label,
   value,
   error,
+  placeholder,
   type = 'text',
   icon,
   autoComplete,
   inputMode,
   maxLength,
   onChange,
+  onBlur,
 }: InputFieldProps) {
   const errorId = `${id}-error`;
 
@@ -534,7 +719,9 @@ function InputField({
           name={id}
           type={type}
           value={value}
+          placeholder={placeholder}
           onChange={(event) => onChange(event.target.value)}
+          onBlur={onBlur}
           autoComplete={autoComplete}
           inputMode={inputMode}
           maxLength={maxLength}
@@ -555,9 +742,10 @@ type SelectFieldProps = {
   error?: string;
   options: Array<{ value: string; label: string }>;
   onChange: (value: string) => void;
+  onBlur?: () => void;
 };
 
-function SelectField({ id, label, value, error, options, onChange }: SelectFieldProps) {
+function SelectField({ id, label, value, error, options, onChange, onBlur }: SelectFieldProps) {
   const errorId = `${id}-error`;
 
   return (
@@ -570,6 +758,7 @@ function SelectField({ id, label, value, error, options, onChange }: SelectField
         name={id}
         value={value}
         onChange={(event) => onChange(event.target.value)}
+        onBlur={onBlur}
         aria-invalid={Boolean(error)}
         aria-describedby={error ? errorId : undefined}
         className={`${getInputClassName(Boolean(error))} px-3`}
@@ -595,9 +784,10 @@ type PasswordFieldProps = {
   autoComplete: string;
   onToggle: () => void;
   onChange: (value: string) => void;
+  onBlur?: () => void;
 };
 
-function PasswordField({ id, label, value, error, visible, autoComplete, onToggle, onChange }: PasswordFieldProps) {
+function PasswordField({ id, label, value, error, visible, autoComplete, onToggle, onChange, onBlur }: PasswordFieldProps) {
   const errorId = `${id}-error`;
 
   return (
@@ -613,6 +803,7 @@ function PasswordField({ id, label, value, error, visible, autoComplete, onToggl
           type={visible ? 'text' : 'password'}
           value={value}
           onChange={(event) => onChange(event.target.value)}
+          onBlur={onBlur}
           autoComplete={autoComplete}
           maxLength={100}
           aria-invalid={Boolean(error)}

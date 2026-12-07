@@ -14,6 +14,9 @@ import {
   formatFailureReason,
 } from '@/types/courier';
 import { useToast } from '@/components/layout/ToastContext';
+import LiveConnectionBadge from '@/components/tracking/LiveConnectionBadge';
+import { useStompTopic } from '@/lib/websocket';
+import type { PortalParcelUpdate } from '@/types/tracking';
 import {
   Package,
   Truck,
@@ -156,6 +159,21 @@ function CourierRunsheetContent({ initialUrlTab }: { initialUrlTab: RunsheetTab 
 
     return () => window.clearTimeout(timeoutId);
   }, [fetchRunsheet]);
+
+  const handleLiveRunsheetUpdate = useCallback(
+    (update: PortalParcelUpdate) => {
+      void fetchRunsheet(false);
+      if (update.eventType === 'PARCEL_ASSIGNED' && update.trackingNumber) {
+        toast.success(`New parcel assigned to your runsheet: ${update.trackingNumber}`);
+      }
+    },
+    [fetchRunsheet, toast]
+  );
+
+  const courierTopic = runsheet?.courierId
+    ? `/topic/couriers/${encodeURIComponent(runsheet.courierId)}`
+    : null;
+  const liveConnectionStatus = useStompTopic(courierTopic, handleLiveRunsheetUpdate);
 
   // Quick action: Confirm pickup directly from runsheet
   const handleConfirmPickup = async (parcelId: string, trackingNumber: string) => {
@@ -366,6 +384,7 @@ function CourierRunsheetContent({ initialUrlTab }: { initialUrlTab: RunsheetTab 
                     <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap shrink-0">
                       Active Total: {runsheet ? runsheet.totalActiveParcels : 0}
                     </span>
+                    <LiveConnectionBadge status={liveConnectionStatus} />
                   </div>
                   <p className="text-xs text-slate-500 font-medium">
                     Daily Active Pickup & Delivery Tasks

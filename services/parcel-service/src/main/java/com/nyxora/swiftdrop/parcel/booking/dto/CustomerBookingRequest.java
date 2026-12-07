@@ -4,6 +4,7 @@ import com.nyxora.swiftdrop.parcel.domain.enums.ParcelSize;
 import com.nyxora.swiftdrop.parcel.pricing.QuoteTier;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -40,31 +41,36 @@ public class CustomerBookingRequest {
     private Integer destinationZoneId;
 
     @NotBlank(message = "Pickup address is required")
-    @Size(max = 500, message = "Pickup address cannot exceed 500 characters")
+    @Size(min = 5, max = 500, message = "Pickup address must be between 5 and 500 characters")
     @Schema(description = "Full pickup address in Sri Lanka", example = "No. 45, Galle Road, Colombo 03")
     private String pickupAddress;
 
     @NotBlank(message = "Dropoff address is required")
-    @Size(max = 500, message = "Dropoff address cannot exceed 500 characters")
+    @Size(min = 5, max = 500, message = "Dropoff address must be between 5 and 500 characters")
     @Schema(description = "Full dropoff/destination address in Sri Lanka", example = "No. 128, Kandy Road, Peradeniya")
     private String dropoffAddress;
 
     @NotBlank(message = "Recipient name is required")
-    @Size(max = 150, message = "Recipient name cannot exceed 150 characters")
+    @Size(min = 2, max = 150, message = "Recipient name must be between 2 and 150 characters")
+    @Pattern(
+            regexp = "^(?=.*[A-Za-z])[A-Za-z\\s.'-]{2,150}$",
+            message = "Recipient name must contain valid letters and cannot consist only of numbers or symbols"
+    )
     @Schema(description = "Full name of recipient", example = "Kamal Perera")
     private String recipientName;
 
     @NotBlank(message = "Recipient phone is required")
     @Pattern(
-            regexp = "^(\\+94|0)[0-9]{9}$",
+            regexp = "^(\\+94|0)[1-9][0-9]{8}$",
             message = "Recipient phone must be a valid Sri Lankan phone number (e.g., 0771234567 or +94771234567)"
     )
     @Schema(description = "Sri Lankan contact number for delivery coordination", example = "0771234567")
     private String recipientPhone;
 
     @NotNull(message = "Weight is required")
-    @DecimalMin(value = "0.01", message = "Weight must be greater than 0")
-    @Schema(description = "Weight in kilograms", example = "2.50")
+    @DecimalMin(value = "0.10", message = "Weight must be at least 0.1 kg")
+    @DecimalMax(value = "30.00", message = "Weight cannot exceed 30.0 kg for customer parcel bookings")
+    @Schema(description = "Weight in kilograms (0.10 - 30.00 kg)", example = "2.50")
     private BigDecimal weightKg;
 
     @NotNull(message = "Parcel size is required")

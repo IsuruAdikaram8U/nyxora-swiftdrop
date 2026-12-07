@@ -136,4 +136,42 @@ describe('Merchant registration page', () => {
       phoneNumber: '+94770000002',
     });
   });
+
+  it('rejects phone numbers exceeding 10 local digits and shows an immediate inline error', async () => {
+    render(<MerchantRegistrationPage />);
+    fillForm();
+
+    fireEvent.change(screen.getByLabelText('Phone number'), {
+      target: { value: '077123456789' },
+    });
+
+    expect(
+      await screen.findByText('Phone number cannot exceed 10 digits (e.g. 0771234567).')
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Submit merchant application' }));
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('rejects digits-only full names and weak passwords lacking complexity', async () => {
+    render(<MerchantRegistrationPage />);
+    fillForm('weakpassword', 'weakpassword');
+    fireEvent.change(screen.getByLabelText('Contact person’s full name'), {
+      target: { value: '123456' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Submit merchant application' }));
+
+    expect(
+      await screen.findByText(
+        'Full name must contain valid letters (numbers-only or symbols are not allowed).'
+      )
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        'Password must include uppercase, lowercase, a number, and a special character.'
+      )
+    ).toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+  });
 });
