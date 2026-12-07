@@ -394,6 +394,9 @@ public class CourierExecutionServiceImpl implements CourierExecutionService {
                     .deliveryNote(request.getDeliveryNote())
                     .proofPhotoUrl(request.getProofPhotoUrl())
                     .timestamp(Instant.now())
+                    .assignedCourierId(parcel.getAssignedCourierId())
+                    .merchantId(parcel.getMerchantId())
+                    .eventType("PARCEL_STATUS_UPDATED")
                     .build();
 
             eventPublisher.publishEvent(localEvent);

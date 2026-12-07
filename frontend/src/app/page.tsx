@@ -13,10 +13,15 @@ import {
   Truck,
 } from 'lucide-react';
 import { useUserSession } from '@/lib/auth';
+import { useToast } from '@/components/layout/ToastContext';
+import { getTrackingNumberError } from '@/constants/booking';
+import AiDeliveryAssistantWidget from '@/components/AiDeliveryAssistantWidget';
+
 
 export default function HomePage() {
   const user = useUserSession();
   const router = useRouter();
+  const toast = useToast();
   const [trackingNumber, setTrackingNumber] = React.useState('');
   const [trackingError, setTrackingError] = React.useState<string | null>(null);
 
@@ -37,9 +42,11 @@ export default function HomePage() {
   const handleTrackingSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const normalizedTrackingNumber = trackingNumber.trim().toUpperCase();
+    const validationError = getTrackingNumberError(normalizedTrackingNumber);
 
-    if (!normalizedTrackingNumber) {
-      setTrackingError('Please enter a tracking number to check your parcel.');
+    if (validationError) {
+      setTrackingError(validationError);
+      toast.error(validationError);
       return;
     }
 
@@ -188,12 +195,12 @@ export default function HomePage() {
               </Link>
             </div>
 
-              <div className="mt-10 pt-8 border-t border-white/10 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs sm:text-sm font-medium text-slate-400 max-w-2xl mx-auto">
-                <span>25 District Hubs Island-Wide</span>
-                <span>Standard &amp; Express Delivery</span>
-                <span>Instant Digital Waybills</span>
-              </div>
+            <div className="mt-10 pt-8 border-t border-white/10 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs sm:text-sm font-medium text-slate-400 max-w-2xl mx-auto">
+              <span>25 District Hubs Island-Wide</span>
+              <span>Standard &amp; Express Delivery</span>
+              <span>Instant Digital Waybills</span>
             </div>
+          </div>
         </section>
 
         {/* Customer-Focused Services Grid */}
@@ -208,143 +215,143 @@ export default function HomePage() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs hover:shadow-md hover:border-slate-300 transition-all">
-                  <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center mb-4">
-                    <MapPin className="w-5 h-5" />
-                  </div>
-                  <h3 className="font-bold text-base text-slate-900 mb-2">
-                    Island-Wide Coverage
-                  </h3>
-                  <p className="text-sm text-slate-500 leading-relaxed">
-                    Seamless pickup and delivery across all 25 Sri Lankan districts with clear,
-                    distance-based pricing and zero hidden charges.
-                  </p>
-                </div>
+            <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs hover:shadow-md hover:border-slate-300 transition-all">
+              <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center mb-4">
+                <MapPin className="w-5 h-5" />
+              </div>
+              <h3 className="font-bold text-base text-slate-900 mb-2">
+                Island-Wide Coverage
+              </h3>
+              <p className="text-sm text-slate-500 leading-relaxed">
+                Seamless pickup and delivery across all 25 Sri Lankan districts with clear,
+                distance-based pricing and zero hidden charges.
+              </p>
+            </div>
 
-                    <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs hover:shadow-md hover:border-slate-300 transition-all">
-                      <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center mb-4">
-                        <Clock className="w-5 h-5" />
-                      </div>
-                      <h3 className="font-bold text-base text-slate-900 mb-2">
-                        Real-Time Tracking
-                      </h3>
-                      <p className="text-sm text-slate-500 leading-relaxed">
-                        Follow every shipment from collection through transit to doorstep delivery
-                        using your unique SwiftDrop tracking code.
-                      </p>
-                    </div>
+            <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs hover:shadow-md hover:border-slate-300 transition-all">
+              <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center mb-4">
+                <Clock className="w-5 h-5" />
+              </div>
+              <h3 className="font-bold text-base text-slate-900 mb-2">
+                Real-Time Tracking
+              </h3>
+              <p className="text-sm text-slate-500 leading-relaxed">
+                Follow every shipment from collection through transit to doorstep delivery
+                using your unique SwiftDrop tracking code.
+              </p>
+            </div>
 
-                        <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs hover:shadow-md hover:border-slate-300 transition-all">
-                          <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center mb-4">
-                            <Truck className="w-5 h-5" />
-                          </div>
-                          <h3 className="font-bold text-base text-slate-900 mb-2">
-                            Flexible Delivery Speeds
-                          </h3>
-                          <p className="text-sm text-slate-500 leading-relaxed">
-                            Choose economical Standard shipping or priority Express delivery for
-                            urgent personal parcels and business orders.
-                          </p>
-                        </div>
-                      </div>
-                    </section>
+            <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-2xs hover:shadow-md hover:border-slate-300 transition-all">
+              <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center mb-4">
+                <Truck className="w-5 h-5" />
+              </div>
+              <h3 className="font-bold text-base text-slate-900 mb-2">
+                Flexible Delivery Speeds
+              </h3>
+              <p className="text-sm text-slate-500 leading-relaxed">
+                Choose economical Standard shipping or priority Express delivery for
+                urgent personal parcels and business orders.
+              </p>
+            </div>
+          </div>
+        </section>
 
-                    {/* How It Works */}
-                    <section id="how-it-works" className="max-w-6xl mx-auto px-6 pb-16">
-                      <div className="bg-white rounded-3xl border border-slate-200/80 p-8 sm:p-10 shadow-2xs">
-                        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
-                          <div>
-                            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
-                              Send a Parcel in 3 Simple Steps
-                            </h2>
-                            <p className="text-sm text-slate-500 mt-1">
-                              Book online in under a minute with instant receipts.
-                            </p>
-                          </div>
-                          <Link
-                            href={user ? getPortalLink() : '/login'}
-                            className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-700"
-                          >
-                            <span>Start Booking</span>
-                            <ArrowRight className="w-4 h-4" />
-                          </Link>
-                        </div>
+        {/* How It Works */}
+        <section id="how-it-works" className="max-w-6xl mx-auto px-6 pb-16">
+          <div className="bg-white rounded-3xl border border-slate-200/80 p-8 sm:p-10 shadow-2xs">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+              <div>
+                <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+                  Send a Parcel in 3 Simple Steps
+                </h2>
+                <p className="text-sm text-slate-500 mt-1">
+                  Book online in under a minute with instant receipts.
+                </p>
+              </div>
+              <Link
+                href={user ? getPortalLink() : '/login'}
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-700"
+              >
+                <span>Start Booking</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </div>
 
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                          <div className="rounded-2xl bg-slate-50 border border-slate-100 p-5">
-                            <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-blue-600 text-white text-xs font-bold mb-3">
-                              1
-                            </span>
-                            <h3 className="font-bold text-sm text-slate-900 mb-1">
-                              Enter Route &amp; Parcel Details
-                            </h3>
-                            <p className="text-xs text-slate-500 leading-relaxed">
-                              Choose pickup and delivery zones, enter parcel weight, and review your
-                              exact LKR rate before confirming.
-                            </p>
-                          </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="rounded-2xl bg-slate-50 border border-slate-100 p-5">
+                <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-blue-600 text-white text-xs font-bold mb-3">
+                  1
+                </span>
+                <h3 className="font-bold text-sm text-slate-900 mb-1">
+                  Enter Route &amp; Parcel Details
+                </h3>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Choose pickup and delivery zones, enter parcel weight, and review your
+                  exact LKR rate before confirming.
+                </p>
+              </div>
 
-                          <div className="rounded-2xl bg-slate-50 border border-slate-100 p-5">
-                            <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-blue-600 text-white text-xs font-bold mb-3">
-                              2
-                            </span>
-                            <h3 className="font-bold text-sm text-slate-900 mb-1">
-                              Download Barcode Receipt
-                            </h3>
-                            <p className="text-xs text-slate-500 leading-relaxed">
-                              Receive an instant tracking number and downloadable PDF receipt with a
-                              scannable barcode and QR code.
-                            </p>
-                          </div>
+              <div className="rounded-2xl bg-slate-50 border border-slate-100 p-5">
+                <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-blue-600 text-white text-xs font-bold mb-3">
+                  2
+                </span>
+                <h3 className="font-bold text-sm text-slate-900 mb-1">
+                  Download Barcode Receipt
+                </h3>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Receive an instant tracking number and downloadable PDF receipt with a
+                  scannable barcode and QR code.
+                </p>
+              </div>
 
-                          <div className="rounded-2xl bg-slate-50 border border-slate-100 p-5">
-                            <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-blue-600 text-white text-xs font-bold mb-3">
-                              3
-                            </span>
-                            <h3 className="font-bold text-sm text-slate-900 mb-1">
-                              Track Until Delivered
-                            </h3>
-                            <p className="text-xs text-slate-500 leading-relaxed">
-                              Our courier picks up at your doorstep and updates every milestone live
-                              until safe delivery.
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    </section>
-                  </main>
+              <div className="rounded-2xl bg-slate-50 border border-slate-100 p-5">
+                <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-blue-600 text-white text-xs font-bold mb-3">
+                  3
+                </span>
+                <h3 className="font-bold text-sm text-slate-900 mb-1">
+                  Track Until Delivered
+                </h3>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Our courier picks up at your doorstep and updates every milestone live
+                  until safe delivery.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
 
-                  {/* Clean Brand Footer */}
-                  <footer className="border-t border-slate-200 bg-white px-6 sm:px-12 py-6">
-                    <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-                      <div className="flex items-center gap-2.5">
-                        <Image
-                          src="/images/swiftdrop-logo.png"
-                          alt="SwiftDrop logo"
-                          width={24}
-                          height={24}
-                          unoptimized
-                          className="w-6 h-6 rounded-md object-cover"
-                        />
-                        <span className="font-semibold text-slate-700">SwiftDrop Logistics</span>
-                        <span>&bull;</span>
-                        <span>&copy; 2026 All rights reserved.</span>
-                      </div>
+      {/* Clean Brand Footer */}
+      <footer className="border-t border-slate-200 bg-white px-6 sm:px-12 py-6">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+          <div className="flex items-center gap-2.5">
+            <Image
+              src="/images/swiftdrop-logo.png"
+              alt="SwiftDrop logo"
+              width={24}
+              height={24}
+              unoptimized
+              className="w-6 h-6 rounded-md object-cover"
+            />
+            <span className="font-semibold text-slate-700">SwiftDrop Logistics</span>
+            <span>&bull;</span>
+            <span>&copy; 2026 All rights reserved.</span>
+          </div>
 
-                      <div className="flex items-center gap-5">
-                        <Link href="/track" className="hover:text-blue-600 transition-colors inline-flex items-center gap-1">
-                          <FileText className="w-3.5 h-3.5" />
-                          <span>Track Parcel</span>
-                        </Link>
-                        <Link href="/login" className="hover:text-blue-600 transition-colors">
-                          Sign In
-                        </Link>
-                        <span>support@swiftdrop.lk</span>
-                      </div>
-                    </div>
-                  </footer>
+          <div className="flex items-center gap-5">
+            <Link href="/track" className="hover:text-blue-600 transition-colors inline-flex items-center gap-1">
+              <FileText className="w-3.5 h-3.5" />
+              <span>Track Parcel</span>
+            </Link>
+            <Link href="/login" className="hover:text-blue-600 transition-colors">
+              Sign In
+            </Link>
+            <span>support@swiftdrop.lk</span>
+          </div>
+        </div>
+      </footer>
 
-                  <AiDeliveryAssistantWidget />
-                </div>
-                );
+      <AiDeliveryAssistantWidget />
+    </div>
+  );
 }

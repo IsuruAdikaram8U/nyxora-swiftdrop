@@ -18,8 +18,10 @@ import {
 } from 'lucide-react';
 import AppShell from '@/components/layout/AppShell';
 import MerchantOrdersTable from '@/components/merchant/MerchantOrdersTable';
+import LiveConnectionBadge from '@/components/tracking/LiveConnectionBadge';
 import { useMerchantOrders } from '@/hooks/useMerchantOrders';
 import { api } from '@/lib/api';
+import { useStompTopic } from '@/lib/websocket';
 import { apiErrorMessage, formatLkr } from '@/lib/merchant/format';
 import type { MerchantProfile } from '@/types/merchant';
 
@@ -68,6 +70,11 @@ export default function MerchantDashboardPage() {
     setProfileReloadKey((k) => k + 1);
     reloadOrders();
   }, [reloadOrders]);
+
+  const merchantTopic = profile?.merchantId
+    ? `/topic/merchants/${encodeURIComponent(profile.merchantId)}`
+    : null;
+  const liveConnectionStatus = useStompTopic(merchantTopic, reloadOrders);
 
   const loadErrors = [profileError, ordersError].filter((e): e is string => Boolean(e));
   const orders = history?.orders?.content ?? [];
@@ -161,6 +168,7 @@ export default function MerchantDashboardPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            <LiveConnectionBadge status={liveConnectionStatus} />
             <button
               onClick={() => setShowCredModal(true)}
               className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-all"

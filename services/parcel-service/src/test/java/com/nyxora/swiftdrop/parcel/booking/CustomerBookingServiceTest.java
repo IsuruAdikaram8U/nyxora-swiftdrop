@@ -28,6 +28,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
@@ -65,6 +66,9 @@ class CustomerBookingServiceTest {
 
     @Mock
     private RabbitTemplate rabbitTemplate;
+
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
 
     @InjectMocks
     private CustomerBookingServiceImpl customerBookingService;
@@ -426,6 +430,86 @@ class CustomerBookingServiceTest {
 
         verify(parcelStatusHistoryRepository, times(4)).deleteByParcel_Id(parcelId);
         verify(parcelRepository, times(4)).delete(parcel);
+    }
+
+    @Test
+    @DisplayName("calculateQuote rejects Standard or Express parcels exceeding 30.0 kg while allowing Merchant bulk quotes")
+    void calculateQuote_weightBoundsByTier_enforcedCleanly() {
+        ParcelQuoteRequest overweightCustomerQuote = ParcelQuoteRequest.builder()
+                .originZoneId(1)
+                .destinationZoneId(2)
+                .weightKg(new BigDecimal("30.50"))
+                .parcelSize(ParcelSize.LARGE)
+                .tier(QuoteTier.STANDARD)
+                .build();
+
+        assertThatThrownBy(() -> customerBookingService.calculateQuote(overweightCustomerQuote))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("cannot exceed 30.0 kg");
+
+        ParcelQuoteRequest nullWeightQuote = ParcelQuoteRequest.builder()
+                .originZoneId(1)
+                .destinationZoneId(2)
+                .weightKg(null)
+                .parcelSize(ParcelSize.LARGE)
+                .tier(QuoteTier.STANDARD)
+                .build();
+        when(pricingEngine.calculateQuote(nullWeightQuote)).thenReturn(mockQuote);
+        assertThat(customerBookingService.calculateQuote(nullWeightQuote)).isSameAs(mockQuote);
+
+        ParcelQuoteRequest merchantBulkQuote = ParcelQuoteRequest.builder()
+                .originZoneId(1)
+                .destinationZoneId(2)
+                .weightKg(new BigDecimal("50.00"))
+                .parcelSize(ParcelSize.LARGE)
+                .tier(QuoteTier.MERCHANT)
+                .build();
+        when(pricingEngine.calculateQuote(merchantBulkQuote)).thenReturn(mockQuote);
+        assertThat(customerBookingService.calculateQuote(merchantBulkQuote)).isSameAs(mockQuote);
+    }
+
+    @Test
+    @DisplayName("bookParcel rejects identical pickup and dropoff addresses in the same zone, but allows distinct addresses in the same zone")
+    void bookParcel_identicalSameZoneAddresses_throwsException() {
+        CustomerBookingRequest identicalSameZone = CustomerBookingRequest.builder()
+                .originZoneId(1)
+                .destinationZoneId(1)
+                .pickupAddress("No. 45, Galle Road, Colombo 03")
+                .dropoffAddress("  no. 45, galle road, colombo 03 ")
+                .recipientName("Kamal Perera")
+                .recipientPhone("0771234567")
+                .weightKg(new BigDecimal("2.00"))
+                .parcelSize(ParcelSize.SMALL)
+                .tier(QuoteTier.STANDARD)
+                .build();
+
+        assertThatThrownBy(() -> customerBookingService.bookParcel(identicalSameZone, senderUserId))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("cannot be identical to pickup address");
+
+        CustomerBookingRequest distinctSameZone = CustomerBookingRequest.builder()
+                .originZoneId(1)
+                .destinationZoneId(1)
+                .pickupAddress("No. 45, Galle Road, Colombo 03")
+                .dropoffAddress("No. 99, Duplication Road, Colombo 04")
+                .recipientName("Kamal Perera")
+                .recipientPhone("0771234567")
+                .weightKg(new BigDecimal("2.00"))
+                .parcelSize(ParcelSize.SMALL)
+                .tier(QuoteTier.STANDARD)
+                .build();
+
+        when(deliveryZoneRepository.findById(1)).thenReturn(Optional.of(originZone));
+        when(pricingEngine.calculateQuote(any(ParcelQuoteRequest.class))).thenReturn(mockQuote);
+        when(trackingNumberGenerator.generateUniqueTrackingNumber()).thenReturn("SD-20261207-SAME01");
+        when(parcelRepository.save(any(Parcel.class))).thenAnswer(inv -> {
+            Parcel p = inv.getArgument(0);
+            p.setId(UUID.randomUUID());
+            return p;
+        });
+
+        BookingResponse resp = customerBookingService.bookParcel(distinctSameZone, senderUserId);
+        assertThat(resp.getTrackingNumber()).isEqualTo("SD-20261207-SAME01");
     }
 }
 

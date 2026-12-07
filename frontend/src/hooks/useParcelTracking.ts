@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import { getParcelTracking } from '@/services/parcelService';
 import { ParcelTrackingResponse } from '@/types/tracking';
+import { getTrackingNumberError } from '@/constants/booking';
+import { useToast } from '@/components/layout/ToastContext';
 
 function getTrackingErrorMessage(error: unknown): string {
   if (!axios.isAxiosError(error)) {
@@ -29,17 +31,27 @@ function getTrackingErrorMessage(error: unknown): string {
 }
 
 export function useParcelTracking(trackingNumber: string) {
+  const toast = useToast();
   const [tracking, setTracking] = useState<ParcelTrackingResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
   const fetchTracking = useCallback(async () => {
-    const normalizedTrackingNumber = trackingNumber.trim();
+    const normalizedTrackingNumber = trackingNumber.trim().toUpperCase();
 
     if (!normalizedTrackingNumber) {
       setTracking(null);
       setError('A tracking number is required.');
       setLoading(false);
+      return;
+    }
+
+    const formatError = getTrackingNumberError(normalizedTrackingNumber);
+    if (formatError) {
+      setTracking(null);
+      setError(formatError);
+      setLoading(false);
+      toast.error(formatError);
       return;
     }
 
@@ -54,12 +66,14 @@ export function useParcelTracking(trackingNumber: string) {
       });
     } catch (requestError: unknown) {
       console.error('Failed to retrieve parcel tracking information:', requestError);
+      const errMsg = getTrackingErrorMessage(requestError);
       setTracking(null);
-      setError(getTrackingErrorMessage(requestError));
+      setError(errMsg);
+      toast.error(errMsg);
     } finally {
       setLoading(false);
     }
-  }, [trackingNumber]);
+  }, [toast, trackingNumber]);
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {

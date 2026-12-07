@@ -4,17 +4,22 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Package, Search } from 'lucide-react';
+import { getTrackingNumberError } from '@/constants/booking';
+import { useToast } from '@/components/layout/ToastContext';
 
 export default function PublicTrackLookupPage() {
   const router = useRouter();
+  const toast = useToast();
   const [trackingCode, setTrackingCode] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const normalized = trackingCode.trim().toUpperCase();
-    if (!normalized) {
-      setError('Please enter a SwiftDrop tracking number to continue.');
+    const validationError = getTrackingNumberError(normalized);
+    if (validationError) {
+      setError(validationError);
+      toast.error(validationError);
       return;
     }
     setError(null);
@@ -71,7 +76,12 @@ export default function PublicTrackLookupPage() {
                     if (error) setError(null);
                   }}
                   placeholder="e.g. SD-20261109-AA6YTF"
-                  className="w-full pl-10 pr-4 py-2.5 text-sm font-mono uppercase bg-white border border-slate-200 rounded-xl text-slate-900 placeholder:normal-case placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+                  aria-invalid={Boolean(error)}
+                  className={`w-full pl-10 pr-4 py-2.5 text-sm font-mono uppercase bg-white border rounded-xl text-slate-900 placeholder:normal-case placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-all ${
+                    error
+                      ? 'border-rose-300 bg-rose-50/20 focus:ring-rose-500/20 focus:border-rose-500'
+                      : 'border-slate-200 focus:ring-blue-500/20 focus:border-blue-500'
+                  }`}
                 />
               </div>
               {error && (
