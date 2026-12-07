@@ -11,6 +11,7 @@ import LiveConnectionBadge from '@/components/tracking/LiveConnectionBadge';
 import Spinner from '@/components/ui/Spinner';
 import { useParcelTracking } from '@/hooks/useParcelTracking';
 import { useParcelWebSocket } from '@/lib/websocket';
+import AiDeliveryAssistantWidget from '@/components/AiDeliveryAssistantWidget';
 import type { ParcelTrackingResponse, ParcelTrackingUpdate } from '@/types/tracking';
 
 function TrackingPageContent() {
@@ -206,6 +207,7 @@ export default function TrackingPage() {
       }
     >
       <TrackingPageContent />
+      <AiDeliveryAssistantWidget />
     </Suspense>
   );
 }

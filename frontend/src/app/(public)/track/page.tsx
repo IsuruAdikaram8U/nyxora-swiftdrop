@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Package, Search } from 'lucide-react';
 import { getTrackingNumberError } from '@/constants/booking';
 import { useToast } from '@/components/layout/ToastContext';
+import AiDeliveryAssistantWidget from '@/components/AiDeliveryAssistantWidget';
 
 export default function PublicTrackLookupPage() {
   const router = useRouter();
@@ -109,6 +110,8 @@ export default function PublicTrackLookupPage() {
           </div>
         </section>
       </div>
+
+      <AiDeliveryAssistantWidget />
     </main>
   );
 }
