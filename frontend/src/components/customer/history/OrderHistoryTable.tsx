@@ -8,7 +8,6 @@ import {
   Eye,
   FileDown,
   Calendar,
-  Navigation,
 } from 'lucide-react';
 import { OrderSummary } from '@/types/order';
 import OrderHistoryStatusBadge from './OrderHistoryStatusBadge';
@@ -128,15 +127,6 @@ export default function OrderHistoryTable({
                     {/* Quick Actions */}
                     <td className="py-4 pr-6 pl-4 whitespace-nowrap text-right">
                       <div className="flex items-center justify-end gap-1.5">
-                        <Link
-                          href={`/customer/track?code=${encodeURIComponent(order.trackingNumber)}`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 transition-colors"
-                          title="Track parcel live"
-                        >
-                          <Navigation className="w-3.5 h-3.5" />
-                          <span>Track</span>
-                        </Link>
-
                         <button
                           type="button"
                           onClick={() => onOpenDetail(order)}

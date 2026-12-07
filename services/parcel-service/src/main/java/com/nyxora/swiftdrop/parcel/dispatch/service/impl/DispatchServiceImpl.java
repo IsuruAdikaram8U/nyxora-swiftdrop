@@ -19,8 +19,10 @@ import com.nyxora.swiftdrop.parcel.domain.entity.Parcel;
 import com.nyxora.swiftdrop.parcel.domain.entity.ParcelStatusHistory;
 import com.nyxora.swiftdrop.parcel.domain.enums.ParcelStatus;
 import com.nyxora.swiftdrop.parcel.domain.repository.ParcelStatusHistoryRepository;
+import com.nyxora.swiftdrop.parcel.websocket.event.ParcelStatusChangedLocalEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -67,6 +69,7 @@ public class DispatchServiceImpl implements DispatchService {
     private final DispatchOutboxRepository outboxRepository;
     private final DispatchOutboxPublisher outboxPublisher;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     @Transactional(readOnly = true)
@@ -177,6 +180,9 @@ public class DispatchServiceImpl implements DispatchService {
             outboxPublisher.publishEvent(savedOutboxEvent.getId());
         }
 
+        // 9. Publish post-commit local WebSocket event for Admin, Courier, Merchant, and Public Tracker
+        publishLocalAssignmentEvent(savedParcel, courierId, now);
+
         return new AssignCourierResponse(
                 savedParcel.getId(),
                 savedParcel.getTrackingNumber(),
@@ -185,5 +191,35 @@ public class DispatchServiceImpl implements DispatchService {
                 now,
                 "Parcel " + savedParcel.getTrackingNumber() + " successfully assigned to courier."
         );
+    }
+
+    private void publishLocalAssignmentEvent(Parcel parcel, UUID courierId, Instant timestamp) {
+        if (eventPublisher == null) {
+            return;
+        }
+        try {
+            String zoneName = parcel.getDestinationZone() != null
+                    ? parcel.getDestinationZone().getZoneName()
+                    : (parcel.getOriginZone() != null ? parcel.getOriginZone().getZoneName() : "");
+
+            ParcelStatusChangedLocalEvent localEvent = ParcelStatusChangedLocalEvent.builder()
+                    .parcelId(parcel.getId())
+                    .trackingNumber(parcel.getTrackingNumber())
+                    .previousStatus(ParcelStatus.CREATED)
+                    .newStatus(ParcelStatus.ASSIGNED)
+                    .statusDescription("Parcel assigned to a delivery courier.")
+                    .currentZone(zoneName)
+                    .recipientName(parcel.getRecipientName())
+                    .deliveryNote("Parcel assigned to courier for pickup.")
+                    .timestamp(timestamp)
+                    .assignedCourierId(courierId)
+                    .merchantId(parcel.getMerchantId())
+                    .eventType("PARCEL_ASSIGNED")
+                    .build();
+            eventPublisher.publishEvent(localEvent);
+        } catch (Exception ex) {
+            log.warn("[DispatchService] Non-fatal: Failed to publish local WebSocket assignment event for {}: {}",
+                    parcel.getTrackingNumber(), PiiMaskingUtil.maskText(ex.getMessage()));
+        }
     }
 }

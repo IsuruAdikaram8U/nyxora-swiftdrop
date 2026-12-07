@@ -1,10 +1,17 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { Package, Truck, Zap, Clock, ArrowRight, ArrowLeft } from 'lucide-react';
 import { BookingFormData } from '@/types/booking';
-import { WEIGHT_PILLS, SIZE_OPTIONS, TIER_OPTIONS } from '@/constants/booking';
+import {
+  MAX_WEIGHT_KG,
+  MIN_WEIGHT_KG,
+  WEIGHT_PILLS,
+  SIZE_OPTIONS,
+  TIER_OPTIONS,
+} from '@/constants/booking';
 import { Button, Input, SelectableCard } from '@/components/ui';
+import { useToast } from '@/components/layout/ToastContext';
 
 interface Step2ParcelSpecsProps {
   formData: BookingFormData;
@@ -19,7 +26,59 @@ export default function Step2ParcelSpecs({
   onBack,
   onNext,
 }: Step2ParcelSpecsProps) {
-  const isWeightValid = formData.weightKg >= 0.1 && formData.weightKg <= 30.0;
+  const toast = useToast();
+  const [customWeightText, setCustomWeightText] = useState<string | null>(null);
+
+  const displayedWeightInput =
+    customWeightText !== null ? customWeightText : String(formData.weightKg);
+
+  const weightError = useMemo(() => {
+    const trimmed = displayedWeightInput.trim();
+    if (!trimmed) {
+      return `Parcel weight is required (${MIN_WEIGHT_KG.toFixed(1)} kg – ${MAX_WEIGHT_KG.toFixed(1)} kg).`;
+    }
+    const parsed = Number(trimmed);
+    if (Number.isNaN(parsed)) {
+      return 'Enter a valid numeric weight in kilograms.';
+    }
+    if (parsed < MIN_WEIGHT_KG || parsed > MAX_WEIGHT_KG) {
+      return `Parcel weight must be between ${MIN_WEIGHT_KG.toFixed(1)} kg and ${MAX_WEIGHT_KG.toFixed(1)} kg.`;
+    }
+    return undefined;
+  }, [displayedWeightInput]);
+
+  const instructionsError =
+    formData.specialInstructions.length > 200
+      ? 'Special instructions cannot exceed 200 characters.'
+      : undefined;
+
+  const handleWeightNumberChange = (raw: string) => {
+    setCustomWeightText(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const parsed = Number(trimmed);
+    if (!Number.isNaN(parsed) && parsed >= MIN_WEIGHT_KG && parsed <= MAX_WEIGHT_KG) {
+      onChange({ weightKg: Math.round(parsed * 100) / 100 });
+    }
+  };
+
+  const handleCalculateQuote = () => {
+    if (weightError) {
+      if (typeof document !== 'undefined') {
+        document.getElementById('weightNumberInput')?.focus();
+      }
+      toast.error(weightError);
+      return;
+    }
+    if (instructionsError) {
+      if (typeof document !== 'undefined') {
+        document.getElementById('specialInstructions')?.focus();
+      }
+      toast.error(instructionsError);
+      return;
+    }
+    onNext();
+  };
 
   return (
     <div className="space-y-6">
@@ -28,20 +87,37 @@ export default function Step2ParcelSpecs({
         {/* WEIGHT SELECTION SECTION                                         */}
         {/* ================================================================= */}
         <div>
-          <div className="flex items-center justify-between mb-2">
-            <label htmlFor="weightSlider" className="text-sm font-bold text-slate-900 flex items-center gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-2">
+            <label
+              htmlFor="weightNumberInput"
+              className="text-sm font-bold text-slate-900 flex items-center gap-2"
+            >
               <Package className="w-4 h-4 text-blue-600" aria-hidden="true" />
               <span>Estimated Parcel Weight (Kilograms)</span>
             </label>
-            <span
-              className="text-sm font-extrabold text-blue-600 bg-blue-50 px-3 py-1 rounded-full border border-blue-100"
-              aria-live="polite"
-            >
-              {formData.weightKg.toFixed(1)} kg
-            </span>
+
+            <div className="flex items-center gap-2 self-start sm:self-auto">
+              <input
+                id="weightNumberInput"
+                type="number"
+                inputMode="decimal"
+                min={MIN_WEIGHT_KG}
+                max={MAX_WEIGHT_KG}
+                step="0.1"
+                value={displayedWeightInput}
+                onChange={(e) => handleWeightNumberChange(e.target.value)}
+                aria-invalid={Boolean(weightError)}
+                className={`w-24 px-3 py-1.5 rounded-xl border text-sm font-bold text-right focus:outline-none focus:ring-2 transition-all ${
+                  weightError
+                    ? 'border-rose-300 bg-rose-50/30 text-rose-900 focus:border-rose-500 focus:ring-rose-500/20'
+                    : 'border-blue-200 bg-blue-50/50 text-blue-700 focus:border-blue-500 focus:ring-blue-500/20'
+                }`}
+              />
+              <span className="text-xs font-extrabold text-slate-600">kg</span>
+            </div>
           </div>
           <p className="text-xs text-slate-500 mb-4">
-            Base fare covers up to 1.0 kg. Additional kilograms incur standard weight surcharges.
+            Base fare covers up to 1.0 kg. Accepted customer parcel range: 0.1 kg to 30.0 kg.
           </p>
 
           {/* Quick-select weight pills */}
@@ -50,9 +126,12 @@ export default function Step2ParcelSpecs({
               <button
                 key={w}
                 type="button"
-                onClick={() => onChange({ weightKg: w })}
+                onClick={() => {
+                  setCustomWeightText(null);
+                  onChange({ weightKg: w });
+                }}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                  formData.weightKg === w
+                  !weightError && formData.weightKg === w
                     ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                 }`}
@@ -68,8 +147,11 @@ export default function Step2ParcelSpecs({
             min="0.1"
             max="30.0"
             step="0.1"
-            value={formData.weightKg}
-            onChange={(e) => onChange({ weightKg: parseFloat(e.target.value) || 0.1 })}
+            value={Math.min(MAX_WEIGHT_KG, Math.max(MIN_WEIGHT_KG, formData.weightKg))}
+            onChange={(e) => {
+              setCustomWeightText(null);
+              onChange({ weightKg: parseFloat(e.target.value) || 0.1 });
+            }}
             className="w-full accent-blue-600 cursor-pointer h-2 bg-slate-200 rounded-lg"
             aria-valuemin={0.1}
             aria-valuemax={30.0}
@@ -82,6 +164,12 @@ export default function Step2ParcelSpecs({
             <span>15.0 kg</span>
             <span>30.0 kg (Max Standard)</span>
           </div>
+
+          {weightError && (
+            <p role="alert" className="mt-2 text-xs font-medium text-rose-600">
+              {weightError}
+            </p>
+          )}
         </div>
 
         {/* ================================================================= */}
@@ -89,11 +177,8 @@ export default function Step2ParcelSpecs({
         {/* ================================================================= */}
         <div>
           <label className="block text-sm font-bold text-slate-900 mb-1">
-            Parcel Size Classification
+            Parcel Size
           </label>
-          <p className="text-xs text-slate-500 mb-4">
-            Select the dimensional tier closest to your package dimensions.
-          </p>
 
           <div
             className="grid grid-cols-1 md:grid-cols-3 gap-4"
@@ -119,11 +204,8 @@ export default function Step2ParcelSpecs({
         {/* ================================================================= */}
         <div>
           <label className="block text-sm font-bold text-slate-900 mb-1">
-            Delivery Speed & Service Tier
+            Delivery Type
           </label>
-          <p className="text-xs text-slate-500 mb-4">
-            Choose your transit urgency. Express parcels receive priority fleet allocation.
-          </p>
 
           <div
             className="grid grid-cols-1 md:grid-cols-2 gap-4"
@@ -172,6 +254,8 @@ export default function Step2ParcelSpecs({
             value={formData.specialInstructions}
             onChange={(e) => onChange({ specialInstructions: e.target.value })}
             maxLength={200}
+            error={instructionsError}
+            helperText={`${formData.specialInstructions.length}/200 characters`}
           />
         </div>
       </div>
@@ -189,8 +273,7 @@ export default function Step2ParcelSpecs({
 
         <Button
           type="button"
-          onClick={onNext}
-          disabled={!isWeightValid}
+          onClick={handleCalculateQuote}
           rightIcon={<ArrowRight className="w-4 h-4" />}
         >
           Calculate Rate Quote

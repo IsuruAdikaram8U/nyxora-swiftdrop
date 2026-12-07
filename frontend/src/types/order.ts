@@ -44,12 +44,28 @@ export interface OrderSummary {
   dropoffAddress: string;
   originZoneName: string;
   destinationZoneName: string;
+  originHubLocation?: string | null;
+  destinationHubLocation?: string | null;
   weightKg: number;
   parcelSize: ParcelSize;
   estimatedFee: number;
   currency: string;
   createdAt: string;
   updatedAt?: string;
+}
+
+/**
+ * Courier-captured proof of delivery returned by GET /api/v1/parcels/{id}/delivery-proof.
+ */
+export interface DeliveryProof {
+  parcelId: string;
+  trackingNumber: string;
+  currentStatus: ParcelStatus;
+  deliveredAt: string;
+  recipientSignatureName?: string | null;
+  proofPhotoUrl?: string | null;
+  signatureImageUrl?: string | null;
+  deliveryNote?: string | null;
 }
 
 /**

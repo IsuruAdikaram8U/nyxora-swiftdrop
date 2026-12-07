@@ -14,12 +14,17 @@ import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.stereotype.Service;
 
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class AiChatServiceImpl implements AiChatService {
 
     private static final Logger log =
             LoggerFactory.getLogger(AiChatServiceImpl.class);
+    private static final Pattern NEGATIVE_KILOGRAM_WEIGHT =
+            Pattern.compile("(?<![\\w.])[-−]\\s*\\d+(?:[.,]\\d+)?\\s*(?:kg|kilograms?)\\b", Pattern.CASE_INSENSITIVE);
+    private static final String INVALID_WEIGHT_REPLY =
+            "Parcel weight must be greater than 0 kg. Please provide a positive weight to get a delivery estimate.";
 
     private final ChatClient chatClient;
 
@@ -58,6 +63,10 @@ public class AiChatServiceImpl implements AiChatService {
 
         log.info("Processing chat request for conversationId '{}' with messageLength={} characters",
                 conversationId, message == null ? 0 : message.length());
+
+        if (message != null && NEGATIVE_KILOGRAM_WEIGHT.matcher(message).find()) {
+            return INVALID_WEIGHT_REPLY;
+        }
 
         return chatClient.prompt()
                 .user(message)

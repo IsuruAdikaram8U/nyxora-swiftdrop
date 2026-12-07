@@ -1,10 +1,11 @@
 package com.nyxora.swiftdrop.notification.dispatcher;
 
 import com.nyxora.swiftdrop.notification.dispatcher.email.EmailNotificationDispatcher;
-import com.nyxora.swiftdrop.notification.dispatcher.sms.MockSmsSender;
+import com.nyxora.swiftdrop.notification.dispatcher.sms.SmsSender;
 import com.nyxora.swiftdrop.notification.dto.event.ParcelStatusUpdatedEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Service;
 
@@ -41,7 +42,10 @@ public class NotificationRouter implements NotificationDispatcher {
     public static final String TEMPLATE_DELIVERY_SUCCESS = "email/delivery-success";
 
     private final EmailNotificationDispatcher emailDispatcher;
-    private final MockSmsSender smsSender;
+    private final SmsSender smsSender;
+
+    @Value("${app.notification.tracking-base-url:http://localhost:3000/track/}")
+    private String trackingBaseUrl = "http://localhost:3000/track/";
 
     @Override
     public void dispatch(ParcelStatusUpdatedEvent event) {
@@ -92,12 +96,13 @@ public class NotificationRouter implements NotificationDispatcher {
                     event.getTrackingNumber());
         }
 
-        // 2. Dispatch simulated SMS to recipient
+        // 2. Dispatch SMS to recipient
         if (event.getRecipientPhone() != null && !event.getRecipientPhone().isBlank()) {
             String courier = event.getCourierName() != null ? event.getCourierName() : "SwiftDrop Courier";
-            String smsText = String.format("SwiftDrop: Your parcel %s is out for delivery today with %s. Track live: http://localhost:3000/track/%s",
+            String smsText = String.format("SwiftDrop: Your parcel %s is out for delivery today with %s. Track live: %s%s",
                     event.getTrackingNumber(),
                     courier,
+                    trackingBaseUrl,
                     event.getTrackingNumber());
             smsSender.sendSms(event.getRecipientPhone(), smsText);
         } else {

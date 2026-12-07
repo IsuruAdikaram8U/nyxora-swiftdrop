@@ -88,9 +88,6 @@ export default function CustomerBookingPage() {
             <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
               Book a Parcel Delivery
             </h1>
-            <p className="text-sm text-slate-500 mt-1">
-              Dispatch shipments island-wide across Sri Lanka with real-time rate estimation and linear barcode tracking.
-            </p>
           </div>
 
           <Link

@@ -23,6 +23,14 @@ public interface ProofStorageService {
     ProofUploadResponseDto storeProof(UUID parcelId, MultipartFile file);
 
     /**
+     * Validates and persists an uploaded proof file using a human-readable prefix
+     * (such as the parcel tracking number) when available.
+     */
+    default ProofUploadResponseDto storeProof(UUID parcelId, String trackingNumber, MultipartFile file) {
+        return storeProof(parcelId, file);
+    }
+
+    /**
      * Generates a short-lived Pre-signed URL allowing clients (frontend/mobile)
      * to upload proof artifacts directly to AWS S3 without passing through backend servers
      * (Task 1.8 Enterprise Architecture Pattern).
@@ -34,6 +42,15 @@ public interface ProofStorageService {
      */
     default PresignedProofResponseDto generatePresignedUrl(UUID parcelId, String filename, String contentType) {
         return null;
+    }
+
+    /**
+     * Generates a short-lived Pre-signed URL using a human-readable prefix
+     * (such as the parcel tracking number) when available.
+     */
+    default PresignedProofResponseDto generatePresignedUrl(
+            UUID parcelId, String trackingNumber, String filename, String contentType) {
+        return generatePresignedUrl(parcelId, filename, contentType);
     }
 
     /**

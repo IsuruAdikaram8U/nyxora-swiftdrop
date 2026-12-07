@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   MapPin,
   User,
@@ -10,10 +10,22 @@ import {
   RefreshCw,
   Navigation,
   Mail,
+  Phone,
 } from 'lucide-react';
 import { BookingFormData, DeliveryZone } from '@/types/booking';
-import { SRI_LANKAN_PHONE_REGEX } from '@/constants/booking';
+import {
+  EMAIL_REGEX,
+  MAX_ADDRESS_LENGTH,
+  MAX_EMAIL_LENGTH,
+  MAX_NAME_LENGTH,
+  SRI_LANKAN_PHONE_REGEX,
+  getAddressError,
+  getPersonNameError,
+  getSriLankanPhoneError,
+} from '@/constants/booking';
 import { Button, Input, PhoneInput, Select } from '@/components/ui';
+import { useToast } from '@/components/layout/ToastContext';
+import HubAddressToggle from './HubAddressToggle';
 
 interface Step1RouteContactsProps {
   formData: BookingFormData;
@@ -26,6 +38,29 @@ interface Step1RouteContactsProps {
   isLoggedIn: boolean;
 }
 
+type Step1FieldKey =
+  | 'senderName'
+  | 'senderPhone'
+  | 'originZoneId'
+  | 'senderAddress'
+  | 'recipientName'
+  | 'recipientPhone'
+  | 'recipientEmail'
+  | 'destinationZoneId'
+  | 'recipientAddress';
+
+const FIELD_ORDER: Step1FieldKey[] = [
+  'senderName',
+  'senderPhone',
+  'originZoneId',
+  'senderAddress',
+  'recipientName',
+  'recipientPhone',
+  'recipientEmail',
+  'destinationZoneId',
+  'recipientAddress',
+];
+
 export default function Step1RouteContacts({
   formData,
   onChange,
@@ -35,48 +70,113 @@ export default function Step1RouteContacts({
   onRetryZones,
   onNext,
 }: Step1RouteContactsProps) {
-  // Validate phone numbers in real time
-  const isSenderPhoneValid = useMemo(
-    () => SRI_LANKAN_PHONE_REGEX.test(formData.senderPhone.trim()),
-    [formData.senderPhone]
-  );
+  const toast = useToast();
+  const [touched, setTouched] = useState<Partial<Record<Step1FieldKey, boolean>>>({});
+  const [submitAttempted, setSubmitAttempted] = useState<boolean>(false);
 
-  const isRecipientPhoneValid = useMemo(
-    () => SRI_LANKAN_PHONE_REGEX.test(formData.recipientPhone.trim()),
-    [formData.recipientPhone]
-  );
+  const markTouched = (field: Step1FieldKey) => {
+    setTouched((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
+  };
 
-  const trimmedRecipientEmail = formData.recipientEmail.trim();
-  const isRecipientEmailValid = useMemo(
-    () =>
-      trimmedRecipientEmail.length === 0 ||
-      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedRecipientEmail),
-    [trimmedRecipientEmail]
-  );
+  const errors = useMemo<Partial<Record<Step1FieldKey, string>>>(() => {
+    const nextErrors: Partial<Record<Step1FieldKey, string>> = {};
 
-  // Form completeness check
-  const isFormValid = useMemo(() => {
-    return (
-      formData.senderName.trim().length >= 2 &&
-      isSenderPhoneValid &&
-      formData.senderAddress.trim().length >= 2 &&
-      Boolean(formData.originZoneId) &&
-      formData.recipientName.trim().length >= 2 &&
-      isRecipientEmailValid &&
-      isRecipientPhoneValid &&
-      formData.recipientAddress.trim().length >= 2 &&
-      Boolean(formData.destinationZoneId)
+    const senderNameErr = getPersonNameError(formData.senderName, 'Sender full name');
+    if (senderNameErr) nextErrors.senderName = senderNameErr;
+
+    const senderPhoneErr = getSriLankanPhoneError(formData.senderPhone, 'Sender phone number');
+    if (senderPhoneErr) nextErrors.senderPhone = senderPhoneErr;
+
+    if (!formData.originZoneId) {
+      nextErrors.originZoneId = 'Please select an origin delivery zone.';
+    }
+
+    const senderAddressErr = getAddressError(formData.senderAddress, 'Pickup address');
+    if (senderAddressErr) nextErrors.senderAddress = senderAddressErr;
+
+    const recipientNameErr = getPersonNameError(formData.recipientName, 'Recipient full name');
+    if (recipientNameErr) nextErrors.recipientName = recipientNameErr;
+
+    const recipientPhoneErr = getSriLankanPhoneError(
+      formData.recipientPhone,
+      'Recipient phone number'
     );
-  }, [formData, isSenderPhoneValid, isRecipientPhoneValid, isRecipientEmailValid]);
+    if (recipientPhoneErr) nextErrors.recipientPhone = recipientPhoneErr;
+
+    const trimmedEmail = formData.recipientEmail.trim();
+    if (trimmedEmail.length > MAX_EMAIL_LENGTH) {
+      nextErrors.recipientEmail = `Recipient email cannot exceed ${MAX_EMAIL_LENGTH} characters.`;
+    } else if (trimmedEmail.length > 0 && !EMAIL_REGEX.test(trimmedEmail)) {
+      nextErrors.recipientEmail = 'Enter a valid email address (e.g. name@example.com).';
+    }
+
+    if (!formData.destinationZoneId) {
+      nextErrors.destinationZoneId = 'Please select a destination delivery zone.';
+    }
+
+    const recipientAddressErr = getAddressError(formData.recipientAddress, 'Delivery address');
+    if (recipientAddressErr) {
+      nextErrors.recipientAddress = recipientAddressErr;
+    } else if (
+      formData.originZoneId &&
+      formData.originZoneId === formData.destinationZoneId &&
+      formData.senderAddress.trim().length > 0 &&
+      formData.senderAddress.trim().toLowerCase() ===
+        formData.recipientAddress.trim().toLowerCase()
+    ) {
+      nextErrors.recipientAddress =
+        'Delivery address cannot be identical to the pickup address within the same zone.';
+    }
+
+    return nextErrors;
+  }, [formData]);
+
+  const hasIllegalNameChars = (raw: string) =>
+    raw.trim().length > 0 && !/^[A-Za-z\s.'-]+$/.test(raw.trim());
+
+  const getVisibleError = (field: Step1FieldKey, immediateFormatViolation = false) => {
+    if (!errors[field]) return undefined;
+    if (submitAttempted || touched[field] || immediateFormatViolation) {
+      return errors[field];
+    }
+    return undefined;
+  };
 
   const zoneOptions = useMemo(
     () =>
       zones.map((z) => ({
         value: z.id,
-        label: `${z.zoneName} (${z.district} District)`,
+        label: z.zoneName.toLowerCase().includes(z.district.toLowerCase())
+          ? `${z.zoneName} (${z.zoneCode})`
+          : `${z.zoneName} · ${z.district}`,
       })),
     [zones]
   );
+
+  const handleContinue = () => {
+    const failingFields = FIELD_ORDER.filter((field) => Boolean(errors[field]));
+
+    if (failingFields.length > 0) {
+      setSubmitAttempted(true);
+      const firstField = failingFields[0];
+      const firstMessage = errors[firstField] || 'Please verify all required booking details.';
+
+      if (typeof document !== 'undefined') {
+        document.getElementById(firstField)?.focus();
+      }
+
+      if (failingFields.length === 1) {
+        toast.error(firstMessage);
+      } else {
+        toast.error(
+          `Please fix ${failingFields.length} highlighted fields before continuing (${firstMessage})`
+        );
+      }
+      return;
+    }
+
+    onNext();
+  };
 
   return (
     <div className="space-y-6">
@@ -116,56 +216,83 @@ export default function Step1RouteContacts({
               </div>
               <div>
                 <h2 id="sender-card-title" className="text-sm font-bold text-slate-900">
-                  Sender (Pickup Point)
+                  Pickup (Sender)
                 </h2>
-                <p className="text-xs text-slate-500">Origin contact details for collection</p>
               </div>
             </div>
           </div>
 
-          <div className="space-y-3.5">
+          <div className="space-y-4">
             {/* Sender Name */}
             <Input
               id="senderName"
-              label="Sender Full Name"
+              label="Full Name"
               required
+              maxLength={MAX_NAME_LENGTH}
               value={formData.senderName}
               onChange={(e) => onChange({ senderName: e.target.value })}
-              placeholder="e.g. Saman Kumara"
+              onBlur={() => markTouched('senderName')}
+              placeholder="Saman Kumara"
+              error={getVisibleError('senderName', hasIllegalNameChars(formData.senderName))}
+              isValid={formData.senderName.trim().length > 0 && !errors.senderName}
               leftIcon={<User className="w-4 h-4" />}
             />
 
             {/* Sender Phone */}
             <PhoneInput
               id="senderPhone"
-              label="Phone Number (Sri Lanka)"
+              label="Phone Number"
               required
               value={formData.senderPhone}
               onChange={(val) => onChange({ senderPhone: val })}
-              placeholder="07XXXXXXXX or +947XXXXXXXX"
-              helperText="Valid Sri Lankan mobile or landline (07XXXXXXXX or +94XXXXXXXXX)."
+              onBlur={() => {
+                markTouched('senderPhone');
+                const normalized = formData.senderPhone.trim().replace(/[\s-]+/g, '');
+                if (
+                  normalized !== formData.senderPhone &&
+                  SRI_LANKAN_PHONE_REGEX.test(normalized)
+                ) {
+                  onChange({ senderPhone: normalized });
+                }
+              }}
+              placeholder="0771234567"
+              helperText=""
+              error={getVisibleError('senderPhone')}
+              leftIcon={<Phone className="w-4 h-4" />}
             />
 
             {/* Origin Zone */}
-            <Select
-              id="originZoneId"
-              label="Origin Logistics Zone"
-              required
-              value={formData.originZoneId}
-              onChange={(e) => onChange({ originZoneId: e.target.value })}
-              options={zoneOptions}
-              loading={loadingZones}
-              leftIcon={<Building className="w-4 h-4" />}
-            />
+            <div className="space-y-1.5">
+              <Select
+                id="originZoneId"
+                label="Origin Zone"
+                required
+                value={formData.originZoneId}
+                onChange={(e) => onChange({ originZoneId: e.target.value })}
+                onBlur={() => markTouched('originZoneId')}
+                options={zoneOptions}
+                loading={loadingZones}
+                error={getVisibleError('originZoneId')}
+                leftIcon={<Building className="w-4 h-4" />}
+              />
+              <HubAddressToggle
+                key={`origin-${formData.originZoneId}`}
+                address={zones.find((z) => z.id === formData.originZoneId)?.hubLocation}
+              />
+            </div>
 
             {/* Pickup Address */}
             <Input
               id="senderAddress"
-              label="Pickup Street Address"
+              label="Pickup Address"
               required
+              maxLength={MAX_ADDRESS_LENGTH}
               value={formData.senderAddress}
               onChange={(e) => onChange({ senderAddress: e.target.value })}
-              placeholder="e.g. No. 45, Galle Road, Colombo 03"
+              onBlur={() => markTouched('senderAddress')}
+              placeholder="No. 45, Galle Road, Colombo 03"
+              error={getVisibleError('senderAddress')}
+              isValid={formData.senderAddress.trim().length > 0 && !errors.senderAddress}
               leftIcon={<MapPin className="w-4 h-4" />}
             />
           </div>
@@ -185,73 +312,108 @@ export default function Step1RouteContacts({
               </div>
               <div>
                 <h2 id="recipient-card-title" className="text-sm font-bold text-slate-900">
-                  Recipient (Drop-off Destination)
+                  Drop-off (Recipient)
                 </h2>
-                <p className="text-xs text-slate-500">Receiver contact and delivery address</p>
               </div>
             </div>
           </div>
 
-          <div className="space-y-3.5">
+          <div className="space-y-4">
             {/* Recipient Name */}
             <Input
               id="recipientName"
-              label="Recipient Full Name"
+              label="Full Name"
               required
+              maxLength={MAX_NAME_LENGTH}
               value={formData.recipientName}
               onChange={(e) => onChange({ recipientName: e.target.value })}
-              placeholder="e.g. Nadeesha Perera"
+              onBlur={() => markTouched('recipientName')}
+              placeholder="Nadeesha Perera"
+              error={getVisibleError('recipientName', hasIllegalNameChars(formData.recipientName))}
+              isValid={formData.recipientName.trim().length > 0 && !errors.recipientName}
               leftIcon={<User className="w-4 h-4" />}
             />
 
-            {/* Recipient Email */}
-            <Input
-              id="recipientEmail"
-              type="email"
-              label="Recipient Email"
-              value={formData.recipientEmail}
-              onChange={(e) => onChange({ recipientEmail: e.target.value })}
-              placeholder="e.g. recipient@example.com"
-              error={
-                !isRecipientEmailValid
-                  ? 'Please enter a valid email address (e.g. name@example.com).'
-                  : undefined
-              }
-              helperText="Optional: used for delivery status notifications."
-              leftIcon={<Mail className="w-4 h-4" />}
-            />
+            {/* Recipient Phone & Optional Email */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <PhoneInput
+                id="recipientPhone"
+                label="Phone Number"
+                required
+                value={formData.recipientPhone}
+                onChange={(val) => onChange({ recipientPhone: val })}
+                onBlur={() => {
+                  markTouched('recipientPhone');
+                  const normalized = formData.recipientPhone.trim().replace(/[\s-]+/g, '');
+                  if (
+                    normalized !== formData.recipientPhone &&
+                    SRI_LANKAN_PHONE_REGEX.test(normalized)
+                  ) {
+                    onChange({ recipientPhone: normalized });
+                  }
+                }}
+                placeholder="0771234567"
+                helperText=""
+                error={getVisibleError('recipientPhone')}
+                leftIcon={<Phone className="w-4 h-4" />}
+              />
 
-            {/* Recipient Phone */}
-            <PhoneInput
-              id="recipientPhone"
-              label="Phone Number (Sri Lanka)"
-              required
-              value={formData.recipientPhone}
-              onChange={(val) => onChange({ recipientPhone: val })}
-              placeholder="07XXXXXXXX or +947XXXXXXXX"
-              helperText="Courier will call this number prior to doorstep delivery."
-            />
+              <Input
+                id="recipientEmail"
+                type="email"
+                label="Email (Optional)"
+                maxLength={MAX_EMAIL_LENGTH}
+                value={formData.recipientEmail}
+                onChange={(e) => onChange({ recipientEmail: e.target.value })}
+                onBlur={() => markTouched('recipientEmail')}
+                placeholder="name@example.com"
+                error={getVisibleError('recipientEmail')}
+                isValid={formData.recipientEmail.trim().length > 0 && !errors.recipientEmail}
+                leftIcon={<Mail className="w-4 h-4" />}
+              />
+            </div>
 
             {/* Destination Zone */}
-            <Select
-              id="destinationZoneId"
-              label="Destination Logistics Zone"
-              required
-              value={formData.destinationZoneId}
-              onChange={(e) => onChange({ destinationZoneId: e.target.value })}
-              options={zoneOptions}
-              loading={loadingZones}
-              leftIcon={<Building className="w-4 h-4" />}
-            />
+            <div className="space-y-1.5">
+              <Select
+                id="destinationZoneId"
+                label="Destination Zone"
+                required
+                value={formData.destinationZoneId}
+                onChange={(e) => onChange({ destinationZoneId: e.target.value })}
+                onBlur={() => markTouched('destinationZoneId')}
+                options={zoneOptions}
+                loading={loadingZones}
+                error={getVisibleError('destinationZoneId')}
+                leftIcon={<Building className="w-4 h-4" />}
+              />
+              <HubAddressToggle
+                key={`destination-${formData.destinationZoneId}`}
+                address={zones.find((z) => z.id === formData.destinationZoneId)?.hubLocation}
+              />
+            </div>
 
             {/* Delivery Address */}
             <Input
               id="recipientAddress"
-              label="Delivery Street Address"
+              label="Delivery Address"
               required
+              maxLength={MAX_ADDRESS_LENGTH}
               value={formData.recipientAddress}
               onChange={(e) => onChange({ recipientAddress: e.target.value })}
-              placeholder="e.g. 128/B, Kandy Road, Kadawatha"
+              onBlur={() => markTouched('recipientAddress')}
+              placeholder="128/B, Kandy Road, Kadawatha"
+              error={getVisibleError(
+                'recipientAddress',
+                Boolean(
+                  formData.originZoneId &&
+                    formData.originZoneId === formData.destinationZoneId &&
+                    formData.senderAddress.trim().length >= 5 &&
+                    formData.senderAddress.trim().toLowerCase() ===
+                      formData.recipientAddress.trim().toLowerCase()
+                )
+              )}
+              isValid={formData.recipientAddress.trim().length > 0 && !errors.recipientAddress}
               leftIcon={<MapPin className="w-4 h-4" />}
             />
           </div>
@@ -262,8 +424,8 @@ export default function Step1RouteContacts({
       <div className="flex justify-end pt-2">
         <Button
           type="button"
-          onClick={onNext}
-          disabled={!isFormValid}
+          onClick={handleContinue}
+          disabled={loadingZones && zones.length === 0}
           rightIcon={<ArrowRight className="w-4 h-4" />}
         >
           Continue to Parcel Specs

@@ -18,10 +18,22 @@ describe('AiDeliveryAssistantWidget', () => {
     render(<AiDeliveryAssistantWidget />);
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Need delivery assistance?');
 
     fireEvent.click(screen.getByRole('button', { name: 'Open delivery assistant' }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    expect(screen.getByText('How can I help you today?')).toBeInTheDocument();
     expect(screen.getByText('Where is my parcel?')).toBeInTheDocument();
+    expect(screen.getByText('Estimate delivery fee')).toBeInTheDocument();
+    expect(screen.getByText('How does delivery work?')).toBeInTheDocument();
+    expect(screen.getByText('I need help with a booking')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize chat' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open delivery assistant' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Close delivery assistant' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -64,6 +76,28 @@ describe('AiDeliveryAssistantWidget', () => {
       message: 'What is the shipping rate?',
       conversationId: 'conversation-123',
     });
+  });
+
+  it('renders standalone bullet markers together with their following details', async () => {
+    mockedSendAssistantMessage.mockResolvedValueOnce({
+      reply:
+        'Here is a quick look at its journey:\n\n•\n\n**Picked up:** Colombo Central Hub\n\n•\n\n**Destination:** Anuradhapura District Hub',
+      conversationId: 'conversation-journey',
+    });
+
+    render(<AiDeliveryAssistantWidget />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open delivery assistant' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message for delivery assistant' }), {
+      target: { value: 'Track my parcel' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+
+    const pickedUpLabel = await screen.findByText('Picked up:');
+    expect(pickedUpLabel.closest('li')).toHaveTextContent('Colombo Central Hub');
+    expect(screen.getByText('Destination:').closest('li')).toHaveTextContent(
+      'Anuradhapura District Hub'
+    );
+    expect(screen.queryByText('•')).not.toBeInTheDocument();
   });
 
   it('shows loading and supports retry after an error', async () => {

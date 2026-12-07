@@ -41,6 +41,7 @@ class RouteValidatorTest {
         assertFalse(routeValidator.isSecured.test(MockServerHttpRequest.get("/ws-swiftdrop").build()));
         assertFalse(routeValidator.isSecured.test(MockServerHttpRequest.get("/ws-swiftdrop/info").build()));
         assertFalse(routeValidator.isSecured.test(MockServerHttpRequest.get("/ws-swiftdrop/websocket").build()));
+        assertFalse(routeValidator.isSecured.test(MockServerHttpRequest.post("/api/v1/ai/chat").build()));
     }
 
     @Test
@@ -81,5 +82,7 @@ class RouteValidatorTest {
         assertTrue(routeValidator.isSecured.test(MockServerHttpRequest.post("/api/v1/auth/login-callback").build()));
         assertTrue(routeValidator.isSecured.test(MockServerHttpRequest.post("/api/v1/parcels/quote-preview").build()));
         assertTrue(routeValidator.isSecured.test(MockServerHttpRequest.get("/actuator/healthcheck").build()));
+        assertTrue(routeValidator.isSecured.test(MockServerHttpRequest.post("/api/v1/ai/generate").build()));
+        assertTrue(routeValidator.isSecured.test(MockServerHttpRequest.post("/api/v1/ai/chat-admin").build()));
     }
 }

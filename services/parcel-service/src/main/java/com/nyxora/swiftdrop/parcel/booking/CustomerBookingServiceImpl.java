@@ -12,18 +12,26 @@ import com.nyxora.swiftdrop.parcel.domain.enums.ParcelStatus;
 import com.nyxora.swiftdrop.parcel.domain.repository.DeliveryZoneRepository;
 import com.nyxora.swiftdrop.parcel.domain.repository.ParcelRepository;
 import com.nyxora.swiftdrop.parcel.domain.repository.ParcelStatusHistoryRepository;
+import com.nyxora.swiftdrop.parcel.exception.ResourceConflictException;
+import com.nyxora.swiftdrop.parcel.exception.ResourceNotFoundException;
 import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteRequest;
 import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteResponse;
 import com.nyxora.swiftdrop.parcel.pricing.PricingEngine;
 import com.nyxora.swiftdrop.parcel.pricing.QuoteTier;
+import com.nyxora.swiftdrop.parcel.websocket.event.ParcelStatusChangedLocalEvent;
 import com.nyxora.swiftdrop.common.security.util.PiiMaskingUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.UUID;
 
 /**
@@ -36,17 +44,26 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class CustomerBookingServiceImpl implements CustomerBookingService {
 
+    private static final BigDecimal MAX_CUSTOMER_WEIGHT_KG = new BigDecimal("30.00");
+
     private final PricingEngine pricingEngine;
     private final DeliveryZoneRepository deliveryZoneRepository;
     private final ParcelRepository parcelRepository;
     private final ParcelStatusHistoryRepository parcelStatusHistoryRepository;
     private final TrackingNumberGenerator trackingNumberGenerator;
     private final RabbitTemplate rabbitTemplate;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     public ParcelQuoteResponse calculateQuote(ParcelQuoteRequest request) {
         log.debug("CustomerBookingService calculating quote for originZone={}, destZone={}, weight={}kg, tier={}",
                 request.getOriginZoneId(), request.getDestinationZoneId(), request.getWeightKg(), request.getTier());
+        if (request.getTier() != QuoteTier.MERCHANT
+                && request.getWeightKg() != null
+                && request.getWeightKg().compareTo(MAX_CUSTOMER_WEIGHT_KG) > 0) {
+            throw new IllegalArgumentException(
+                    "Parcel weight cannot exceed 30.0 kg for Standard or Express delivery.");
+        }
         return pricingEngine.calculateQuote(request);
     }
 
@@ -55,6 +72,14 @@ public class CustomerBookingServiceImpl implements CustomerBookingService {
     public BookingResponse bookParcel(CustomerBookingRequest request, UUID senderUserId) {
         if (senderUserId == null) {
             throw new IllegalArgumentException("Authenticated sender user ID must be provided.");
+        }
+        if (request.getOriginZoneId() != null
+                && request.getOriginZoneId().equals(request.getDestinationZoneId())
+                && request.getPickupAddress() != null
+                && request.getDropoffAddress() != null
+                && request.getPickupAddress().trim().equalsIgnoreCase(request.getDropoffAddress().trim())) {
+            throw new IllegalArgumentException(
+                    "Dropoff address cannot be identical to pickup address within the same delivery zone.");
         }
 
         log.info("Initiating parcel delivery booking for senderUserId={}, originZoneId={}, destZoneId={}, weight={}kg",
@@ -125,8 +150,10 @@ public class CustomerBookingServiceImpl implements CustomerBookingService {
         log.info("Successfully booked parcel id={}, trackingNumber={}, fee=LKR {}",
                 savedParcel.getId(), savedParcel.getTrackingNumber(), savedParcel.getEstimatedFee());
 
-        // 6. Asynchronously publish parcel.created domain event to RabbitMQ
+        // 6. Asynchronously publish parcel.created domain event to RabbitMQ & post-commit WebSocket signal
         publishParcelCreatedEvent(savedParcel, originZone.getId(), destZone.getId(), tier);
+        publishLocalWebSocketEvent(savedParcel, null, ParcelStatus.CREATED, "PARCEL_CREATED",
+                "Parcel booking confirmed and awaiting courier assignment.", originZone.getZoneName());
 
         // 7. Assemble response
         return BookingResponse.builder()
@@ -152,6 +179,78 @@ public class CustomerBookingServiceImpl implements CustomerBookingService {
                 .currency("LKR")
                 .createdAt(savedParcel.getCreatedAt() != null ? savedParcel.getCreatedAt() : Instant.now())
                 .build();
+    }
+
+    @Override
+    @Transactional
+    public void cancelParcel(UUID parcelId, UUID requesterUserId, UUID requesterMerchantId,
+                             Collection<? extends GrantedAuthority> authorities) {
+        if (parcelId == null) {
+            throw new IllegalArgumentException("Parcel ID cannot be null.");
+        }
+        if (requesterUserId == null) {
+            throw new IllegalArgumentException("Requester user ID cannot be null.");
+        }
+
+        Parcel parcel = parcelRepository.findById(parcelId)
+                .orElseThrow(() -> new ResourceNotFoundException("Parcel with ID " + parcelId + " was not found."));
+
+        boolean isAdmin = authorities != null && authorities.stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+
+        if (!isAdmin) {
+            boolean isSender = requesterUserId.equals(parcel.getSenderUserId());
+            boolean isMerchant = parcel.getMerchantId() != null
+                    && ((requesterMerchantId != null && requesterMerchantId.equals(parcel.getMerchantId()))
+                        || requesterUserId.equals(parcel.getMerchantId()));
+
+            if (!isSender && !isMerchant) {
+                log.warn("Unauthorized parcel cancellation attempt: user {} does not own parcel {}",
+                        requesterUserId, parcelId);
+                throw new AccessDeniedException("You do not have permission to cancel this parcel booking.");
+            }
+        }
+
+        if (parcel.getCurrentStatus() != ParcelStatus.CREATED || parcel.getAssignedCourierId() != null) {
+            throw new ResourceConflictException(
+                    "Only unassigned bookings in CREATED status can be cancelled. Current status: "
+                            + parcel.getCurrentStatus());
+        }
+
+        parcelStatusHistoryRepository.deleteByParcel_Id(parcelId);
+        parcelRepository.delete(parcel);
+        String originZoneName = parcel.getOriginZone() != null ? parcel.getOriginZone().getZoneName() : "";
+        publishLocalWebSocketEvent(parcel, ParcelStatus.CREATED, ParcelStatus.RETURNED_TO_SENDER, "PARCEL_CANCELLED",
+                "Unassigned parcel booking was cancelled.", originZoneName);
+        log.info("Cancelled unassigned CREATED parcel id={}, trackingNumber={}, requestedBy={}",
+                parcelId, parcel.getTrackingNumber(), requesterUserId);
+    }
+
+    private void publishLocalWebSocketEvent(Parcel parcel, ParcelStatus previousStatus, ParcelStatus newStatus,
+                                            String eventType, String description, String zoneName) {
+        if (eventPublisher == null) {
+            return;
+        }
+        try {
+            ParcelStatusChangedLocalEvent localEvent = ParcelStatusChangedLocalEvent.builder()
+                    .parcelId(parcel.getId())
+                    .trackingNumber(parcel.getTrackingNumber())
+                    .previousStatus(previousStatus)
+                    .newStatus(newStatus)
+                    .statusDescription(description)
+                    .currentZone(zoneName)
+                    .recipientName(parcel.getRecipientName())
+                    .deliveryNote(description)
+                    .timestamp(Instant.now())
+                    .assignedCourierId(parcel.getAssignedCourierId())
+                    .merchantId(parcel.getMerchantId())
+                    .eventType(eventType)
+                    .build();
+            eventPublisher.publishEvent(localEvent);
+        } catch (Exception ex) {
+            log.warn("Non-fatal: Failed to publish local WebSocket event for {}: {}",
+                    parcel.getTrackingNumber(), PiiMaskingUtil.maskText(ex.getMessage()));
+        }
     }
 
     private String normalizeOptional(String value) {

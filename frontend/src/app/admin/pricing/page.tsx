@@ -19,6 +19,7 @@ import {
   Percent,
   X,
   RefreshCw,
+  Loader2,
 } from 'lucide-react';
 
 interface DeliveryZone {
@@ -73,6 +74,20 @@ const readApiError = (error: unknown, fallback: string) => {
   return error instanceof Error ? error.message : fallback;
 };
 
+const readSimplePricingError = (
+  error: unknown,
+  fallback: string,
+  conflictMessage: string,
+) => {
+  if (axios.isAxiosError(error)) {
+    if (error.response?.status === 409) return conflictMessage;
+    if (error.response?.status === 401 || error.response?.status === 403) {
+      return 'You do not have permission to make this change.';
+    }
+  }
+  return fallback;
+};
+
 export default function AdminPricingPage() {
   const [zones, setZones] = useState<DeliveryZone[]>([]);
   const [rules, setRules] = useState<PricingRule[]>([]);
@@ -109,10 +124,12 @@ export default function AdminPricingPage() {
   const [calcSize, setCalcSize] = useState<'SMALL' | 'MEDIUM' | 'LARGE'>('MEDIUM');
   const [calcTier, setCalcTier] = useState<'STANDARD' | 'MERCHANT' | 'EXPRESS'>('EXPRESS');
   const [quoteResult, setQuoteResult] = useState<QuoteResponse | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [pageError, setPageError] = useState('');
   const [pageNotice, setPageNotice] = useState('');
+  const [modalError, setModalError] = useState('');
 
   const loadPricingData = useCallback(async () => {
     const [{ data: zData }, { data: rData }, { data: dData }] = await Promise.all([
@@ -143,13 +160,14 @@ export default function AdminPricingPage() {
   // Load persisted pricing data before enabling the simulator.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- this effect synchronizes remote pricing data into the page state.
+    setIsLoading(true);
     loadPricingData().catch((error) => {
       setZones([]);
       setRules([]);
       setDefaultRules([]);
       setQuoteResult(null);
       setPageError(readApiError(error, 'Unable to load pricing data.'));
-    });
+    }).finally(() => setIsLoading(false));
   }, [loadPricingData]);
 
   const handleRefreshPricingData = async () => {
@@ -229,13 +247,12 @@ export default function AdminPricingPage() {
 
     const baseSurcharge = Number(newBaseSurcharge);
     if (!Number.isFinite(baseSurcharge) || baseSurcharge < 0) {
-      setPageError('Base surcharge must be a number greater than or equal to zero.');
-      setPageNotice('');
+      setModalError('Enter a valid base surcharge.');
       return;
     }
 
     setIsSaving(true);
-    setPageError('');
+    setModalError('');
     setPageNotice('');
     try {
       const isEditing = editingZoneId !== null;
@@ -261,7 +278,11 @@ export default function AdminPricingPage() {
       setShowZoneModal(false);
       setPageNotice(isEditing ? 'Delivery zone updated successfully.' : 'Delivery zone created successfully.');
     } catch (error) {
-      setPageError(readApiError(error, 'Unable to save the delivery zone.'));
+      setModalError(readSimplePricingError(
+        error,
+        'The delivery zone could not be saved. Please check the details and try again.',
+        'This delivery zone already exists.',
+      ));
     } finally {
       setIsSaving(false);
     }
@@ -269,29 +290,29 @@ export default function AdminPricingPage() {
 
   const handleSaveRule = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!zones.some((zone) => zone.id === ruleOriginId) || !zones.some((zone) => zone.id === ruleDestId)) return;
+    if (!zones.some((zone) => zone.id === ruleOriginId) || !zones.some((zone) => zone.id === ruleDestId)) {
+      setModalError('Choose an origin and destination.');
+      return;
+    }
 
     const baseFee = Number(ruleBaseFee);
     const ratePerKg = Number(ruleRatePerKg);
     const sizeMultiplier = Number(ruleMultiplier);
     if (!Number.isFinite(baseFee) || baseFee <= 0) {
-      setPageError('Base fee must be greater than zero.');
-      setPageNotice('');
+      setModalError('Enter a valid base fee.');
       return;
     }
     if (!Number.isFinite(ratePerKg) || ratePerKg <= 0) {
-      setPageError('Rate per kilogram must be greater than zero.');
-      setPageNotice('');
+      setModalError('Enter a valid rate per kilogram.');
       return;
     }
     if (!Number.isFinite(sizeMultiplier) || sizeMultiplier < 1) {
-      setPageError('Size multiplier must be at least 1.00.');
-      setPageNotice('');
+      setModalError('Enter a size multiplier of 1.00 or higher.');
       return;
     }
 
     setIsSaving(true);
-    setPageError('');
+    setModalError('');
     setPageNotice('');
     try {
       const isEditing = editingRuleId !== null;
@@ -315,23 +336,30 @@ export default function AdminPricingPage() {
       setShowRuleModal(false);
       setPageNotice(isEditing ? 'Pricing rule updated successfully.' : 'Pricing rule created successfully.');
     } catch (error) {
-      setPageError(readApiError(error, 'Unable to save the pricing rule.'));
+      setModalError(readSimplePricingError(
+        error,
+        'The pricing rule could not be saved. Please check the details and try again.',
+        'This pricing rule already exists.',
+      ));
     } finally {
       setIsSaving(false);
     }
   };
 
   const startEditingZone = (zone: DeliveryZone) => {
+    setPageError('');
     setEditingZoneId(zone.id);
     setNewZoneCode(zone.zoneCode);
     setNewZoneName(zone.zoneName);
     setNewDistrict(zone.district);
     setNewHubLocation(zone.hubLocation);
     setNewBaseSurcharge(zone.baseSurcharge.toFixed(2));
+    setModalError('');
     setShowZoneModal(true);
   };
 
   const startEditingRule = (rule: PricingRule) => {
+    setPageError('');
     setEditingRuleId(rule.id);
     setRuleOriginId(rule.originZone.id);
     setRuleDestId(rule.destinationZone.id);
@@ -339,29 +367,35 @@ export default function AdminPricingPage() {
     setRuleRatePerKg(rule.ratePerKg.toFixed(2));
     setRuleSize(rule.parcelSize);
     setRuleMultiplier(rule.sizeMultiplier.toFixed(2));
+    setModalError('');
     setShowRuleModal(true);
   };
 
   const closeZoneModal = () => {
     setEditingZoneId(null);
     setShowZoneModal(false);
+    setModalError('');
   };
 
   const closeRuleModal = () => {
     setEditingRuleId(null);
     setShowRuleModal(false);
+    setModalError('');
   };
 
   const closeDefaultRuleModal = () => {
     setEditingDefaultRule(null);
     setShowDefaultRuleModal(false);
+    setModalError('');
   };
 
   const startEditingDefaultRule = (rule: DefaultPricingRule) => {
+    setPageError('');
     setEditingDefaultRule(rule);
     setRuleBaseFee(rule.baseFee.toFixed(2));
     setRuleRatePerKg(rule.ratePerKg.toFixed(2));
     setRuleMultiplier(rule.sizeMultiplier.toFixed(2));
+    setModalError('');
     setShowDefaultRuleModal(true);
   };
 
@@ -373,16 +407,16 @@ export default function AdminPricingPage() {
     const ratePerKg = Number(ruleRatePerKg);
     const sizeMultiplier = Number(ruleMultiplier);
     if (!Number.isFinite(baseFee) || baseFee <= 0 || !Number.isFinite(ratePerKg) || ratePerKg <= 0) {
-      setPageError('Base fee and rate per kilogram must be greater than zero.');
+      setModalError('Enter valid base fee and rate values.');
       return;
     }
     if (!Number.isFinite(sizeMultiplier) || sizeMultiplier < 1) {
-      setPageError('Size multiplier must be at least 1.00.');
+      setModalError('Enter a size multiplier of 1.00 or higher.');
       return;
     }
 
     setIsSaving(true);
-    setPageError('');
+    setModalError('');
     setPageNotice('');
     try {
       await api.put(`/api/v1/pricing/defaults/${editingDefaultRule.id}`, {
@@ -394,34 +428,42 @@ export default function AdminPricingPage() {
       closeDefaultRuleModal();
       setPageNotice('Default pricing rule updated successfully.');
     } catch (error) {
-      setPageError(readApiError(error, 'Unable to update the default pricing rule.'));
+      setModalError(readSimplePricingError(
+        error,
+        'The default pricing rule could not be updated. Please try again.',
+        'This default pricing rule already exists.',
+      ));
     } finally {
       setIsSaving(false);
     }
   };
 
   const openNewZoneModal = () => {
+    setPageError('');
     setEditingZoneId(null);
     setNewZoneCode('');
     setNewZoneName('');
     setNewDistrict('');
     setNewHubLocation('');
     setNewBaseSurcharge('25.00');
+    setModalError('');
     setShowZoneModal(true);
   };
 
   const openNewRuleModal = () => {
+    setPageError('');
     setEditingRuleId(null);
     setRuleBaseFee('400.00');
     setRuleRatePerKg('100.00');
     setRuleSize('MEDIUM');
     setRuleMultiplier('1.25');
+    setModalError('');
     setShowRuleModal(true);
   };
 
   return (
     <AppShell>
-      <div className="space-y-6">
+      <div className="space-y-6" aria-busy={isLoading || isRefreshing}>
 
         {(pageError || pageNotice) && (
           <div className={`rounded-xl border px-4 py-3 text-sm ${pageError
@@ -431,6 +473,17 @@ export default function AdminPricingPage() {
               {pageError ? <AlertCircle className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
               <span>{pageError || pageNotice}</span>
             </div>
+          </div>
+        )}
+
+        {isLoading && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800"
+          >
+            <Loader2 className="h-4 w-4 animate-spin" />
+            <span>Loading delivery zones and pricing rules...</span>
           </div>
         )}
 
@@ -450,23 +503,24 @@ export default function AdminPricingPage() {
               <button
                 onClick={() => void handleRefreshPricingData()}
                 disabled={isRefreshing || isSaving}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 shadow-xs transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/40 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
                 <span>{isRefreshing ? 'Refreshing...' : 'Refresh data'}</span>
               </button>
               <button
                 onClick={openNewZoneModal}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 shadow-xs transition-colors cursor-pointer"
+                disabled={isLoading || isSaving}
+                className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-transparent px-3.5 py-2 text-xs font-semibold text-blue-600 transition-colors hover:bg-blue-50/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Zone</span>
               </button>
               <button
                 onClick={openNewRuleModal}
-                disabled={zones.length < 2}
+                disabled={isLoading || zones.length < 2}
                 title={zones.length < 2 ? 'Create at least two delivery zones first.' : undefined}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 shadow-xs transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex items-center gap-2 rounded-xl border border-transparent bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm shadow-blue-500/25 transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Route Override</span>
@@ -483,7 +537,9 @@ export default function AdminPricingPage() {
             </div>
             <div>
               <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Active Zones</div>
-              <div className="text-xl font-bold text-slate-900">{zones.filter(z => z.isActive).length} / {zones.length} Active</div>
+              <div className="text-xl font-bold text-slate-900">
+                {isLoading ? <span className="inline-block h-6 w-28 animate-pulse rounded-md bg-slate-200" aria-label="Loading" /> : `${zones.filter(z => z.isActive).length} / ${zones.length} Active`}
+              </div>
             </div>
           </div>
 
@@ -493,8 +549,12 @@ export default function AdminPricingPage() {
             </div>
             <div>
               <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Pricing Coverage</div>
-              <div className="text-xl font-bold text-slate-900">{defaultRules.length} Defaults</div>
-              <div className="text-[11px] text-slate-500">{rules.length} route overrides</div>
+              <div className="text-xl font-bold text-slate-900">
+                {isLoading ? <span className="inline-block h-6 w-24 animate-pulse rounded-md bg-slate-200" aria-label="Loading" /> : `${defaultRules.length} Defaults`}
+              </div>
+              <div className="text-[11px] text-slate-500">
+                {isLoading ? <span className="inline-block h-3 w-28 animate-pulse rounded bg-slate-100" aria-label="Loading" /> : `${rules.length} route overrides`}
+              </div>
             </div>
           </div>
 
@@ -525,11 +585,11 @@ export default function AdminPricingPage() {
             onClick={() => setActiveTab('SIMULATOR')}
             className={`flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-medium transition-all cursor-pointer ${
               activeTab === 'SIMULATOR'
-                ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-blue-600 text-white shadow-xs font-semibold'
+                : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
             }`}
           >
-            <Zap className="w-4 h-4 text-slate-500" />
+            <Zap className={`w-4 h-4 ${activeTab === 'SIMULATOR' ? 'text-blue-100' : 'text-slate-500'}`} />
             <span>Dynamic Strategy Simulator</span>
           </button>
 
@@ -537,24 +597,24 @@ export default function AdminPricingPage() {
             onClick={() => setActiveTab('ZONES')}
             className={`flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-medium transition-all cursor-pointer ${
               activeTab === 'ZONES'
-                ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-blue-600 text-white shadow-xs font-semibold'
+                : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
             }`}
           >
-            <MapPin className="w-4 h-4 text-slate-500" />
-            <span>Delivery Zones ({zones.length})</span>
+            <MapPin className={`w-4 h-4 ${activeTab === 'ZONES' ? 'text-blue-100' : 'text-slate-500'}`} />
+            <span>{isLoading ? 'Delivery Zones (…)' : `Delivery Zones (${zones.length})`}</span>
           </button>
 
           <button
             onClick={() => setActiveTab('RULES')}
             className={`flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-medium transition-all cursor-pointer ${
               activeTab === 'RULES'
-                ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-blue-600 text-white shadow-xs font-semibold'
+                : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
             }`}
           >
-            <Layers className="w-4 h-4 text-slate-500" />
-            <span>Pricing Rules ({defaultRules.length + rules.length})</span>
+            <Layers className={`w-4 h-4 ${activeTab === 'RULES' ? 'text-blue-100' : 'text-slate-500'}`} />
+            <span>{isLoading ? 'Pricing Rules (…)' : `Pricing Rules (${defaultRules.length + rules.length})`}</span>
           </button>
         </div>
 
@@ -562,7 +622,7 @@ export default function AdminPricingPage() {
         {activeTab === 'SIMULATOR' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
 
-            {zones.length < 2 && (
+            {!isLoading && zones.length < 2 && (
               <div role="status" className="lg:col-span-12 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                 Add at least two delivery zones before creating pricing rules or calculating a quote.
               </div>
@@ -853,7 +913,8 @@ export default function AdminPricingPage() {
               </div>
               <button
                 onClick={openNewZoneModal}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 transition-colors cursor-pointer"
+                disabled={isLoading || isSaving}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-transparent px-3.5 py-1.5 text-xs font-semibold text-blue-600 transition-colors hover:bg-blue-50/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Zone</span>
@@ -874,7 +935,19 @@ export default function AdminPricingPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {zones.map(z => (
+                  {isLoading ? (
+                    [0, 1, 2].map((row) => (
+                      <tr key={`zone-loading-${row}`} aria-hidden="true">
+                        <td className="px-5 py-4"><div className="h-5 w-24 animate-pulse rounded bg-slate-100" /></td>
+                        <td className="px-5 py-4"><div className="h-5 w-32 animate-pulse rounded bg-slate-100" /></td>
+                        <td className="px-5 py-4"><div className="h-5 w-20 animate-pulse rounded bg-slate-100" /></td>
+                        <td className="px-5 py-4"><div className="h-5 w-48 animate-pulse rounded bg-slate-100" /></td>
+                        <td className="px-5 py-4"><div className="h-5 w-24 animate-pulse rounded bg-slate-100" /></td>
+                        <td className="px-5 py-4"><div className="h-5 w-16 animate-pulse rounded-full bg-slate-100" /></td>
+                        <td className="px-5 py-4"><div className="ml-auto h-6 w-24 animate-pulse rounded bg-slate-100" /></td>
+                      </tr>
+                    ))
+                  ) : zones.map(z => (
                     <tr key={z.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="px-5 py-3 font-mono font-semibold text-slate-900">{z.zoneCode}</td>
                       <td className="px-5 py-3 font-medium text-slate-900">{z.zoneName}</td>
@@ -898,7 +971,7 @@ export default function AdminPricingPage() {
                         <button
                           onClick={() => startEditingZone(z)}
                           disabled={isSaving}
-                          className="px-3 py-1 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
+                          className="rounded-xl border border-blue-200 bg-transparent px-3 py-1 text-xs font-semibold text-blue-600 transition-colors hover:bg-blue-50/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 cursor-pointer"
                         >
                           Edit
                         </button>
@@ -906,7 +979,7 @@ export default function AdminPricingPage() {
                           onClick={() => handleToggleZone(z.id)}
                           disabled={isSaving}
                           aria-label={`${z.isActive ? 'Deactivate' : 'Activate'} ${z.zoneCode}`}
-                          className="px-3 py-1 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
+                          className="rounded-xl border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 cursor-pointer"
                         >
                           {z.isActive ? 'Deactivate' : 'Activate'}
                         </button>
@@ -941,7 +1014,18 @@ export default function AdminPricingPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {defaultRules.map(rule => (
+                  {isLoading ? (
+                    [0, 1, 2].map((row) => (
+                      <tr key={`default-rule-loading-${row}`} aria-hidden="true">
+                        <td className="px-5 py-4"><div className="h-5 w-32 animate-pulse rounded bg-slate-100" /></td>
+                        <td className="px-5 py-4"><div className="h-5 w-20 animate-pulse rounded bg-slate-100" /></td>
+                        <td className="px-5 py-4"><div className="h-5 w-24 animate-pulse rounded bg-slate-100" /></td>
+                        <td className="px-5 py-4"><div className="h-5 w-24 animate-pulse rounded bg-slate-100" /></td>
+                        <td className="px-5 py-4"><div className="h-5 w-16 animate-pulse rounded bg-slate-100" /></td>
+                        <td className="px-5 py-4"><div className="ml-auto h-6 w-12 animate-pulse rounded bg-slate-100" /></td>
+                      </tr>
+                    ))
+                  ) : defaultRules.map(rule => (
                     <tr key={rule.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="px-5 py-3 font-semibold text-slate-900">
                         {rule.routeType === 'SAME_ZONE' ? 'Same district' : 'Different districts'}
@@ -954,7 +1038,7 @@ export default function AdminPricingPage() {
                         <button
                           onClick={() => startEditingDefaultRule(rule)}
                           disabled={isSaving}
-                          className="px-3 py-1 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
+                          className="rounded-xl border border-blue-200 bg-transparent px-3 py-1 text-xs font-semibold text-blue-600 transition-colors hover:bg-blue-50/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 cursor-pointer"
                         >
                           Edit
                         </button>
@@ -972,7 +1056,8 @@ export default function AdminPricingPage() {
               </div>
               <button
                 onClick={openNewRuleModal}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 transition-colors cursor-pointer"
+                disabled={isLoading || isSaving}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-transparent px-3.5 py-1.5 text-xs font-semibold text-blue-600 transition-colors hover:bg-blue-50/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Route Override</span>
@@ -992,7 +1077,18 @@ export default function AdminPricingPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {rules.map(r => (
+                  {isLoading ? (
+                    [0, 1, 2].map((row) => (
+                      <tr key={`override-loading-${row}`} aria-hidden="true">
+                        <td className="px-5 py-4"><div className="h-5 w-40 animate-pulse rounded bg-slate-100" /></td>
+                        <td className="px-5 py-4"><div className="h-5 w-20 animate-pulse rounded bg-slate-100" /></td>
+                        <td className="px-5 py-4"><div className="h-5 w-24 animate-pulse rounded bg-slate-100" /></td>
+                        <td className="px-5 py-4"><div className="h-5 w-24 animate-pulse rounded bg-slate-100" /></td>
+                        <td className="px-5 py-4"><div className="h-5 w-16 animate-pulse rounded bg-slate-100" /></td>
+                        <td className="px-5 py-4"><div className="ml-auto h-6 w-12 animate-pulse rounded bg-slate-100" /></td>
+                      </tr>
+                    ))
+                  ) : rules.map(r => (
                     <tr key={r.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="px-5 py-3 font-semibold text-slate-900 flex items-center gap-2">
                         <span className="font-mono text-slate-900">{r.originZone.zoneCode}</span>
@@ -1011,7 +1107,7 @@ export default function AdminPricingPage() {
                         <button
                           onClick={() => startEditingRule(r)}
                           disabled={isSaving}
-                          className="px-3 py-1 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
+                          className="rounded-xl border border-blue-200 bg-transparent px-3 py-1 text-xs font-semibold text-blue-600 transition-colors hover:bg-blue-50/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 cursor-pointer"
                         >
                           Edit
                         </button>
@@ -1034,6 +1130,13 @@ export default function AdminPricingPage() {
                   <X className="w-5 h-5" />
                 </button>
               </div>
+
+              {modalError && (
+                <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{modalError}</span>
+                </div>
+              )}
 
               <form onSubmit={handleSaveZone} className="space-y-3.5">
                 <div>
@@ -1119,7 +1222,7 @@ export default function AdminPricingPage() {
                   <button
                     type="submit"
                     disabled={isSaving}
-                    className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 shadow-xs transition-colors cursor-pointer"
+                    className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 cursor-pointer"
                   >
                     {isSaving ? 'Saving...' : editingZoneId === null ? 'Save Zone' : 'Update Zone'}
                   </button>
@@ -1144,6 +1247,13 @@ export default function AdminPricingPage() {
                   <X className="w-5 h-5" />
                 </button>
               </div>
+
+              {modalError && (
+                <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{modalError}</span>
+                </div>
+              )}
 
               <form onSubmit={handleSaveDefaultRule} className="space-y-3.5">
                 <div className="grid grid-cols-2 gap-3">
@@ -1188,7 +1298,7 @@ export default function AdminPricingPage() {
                   <button type="button" onClick={closeDefaultRuleModal} className="px-4 py-2 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">
                     Cancel
                   </button>
-                  <button type="submit" disabled={isSaving} className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-60">
+                  <button type="submit" disabled={isSaving} className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 disabled:opacity-60">
                     {isSaving ? 'Saving...' : 'Update Default'}
                   </button>
                 </div>
@@ -1207,6 +1317,13 @@ export default function AdminPricingPage() {
                   <X className="w-5 h-5" />
                 </button>
               </div>
+
+              {modalError && (
+                <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{modalError}</span>
+                </div>
+              )}
 
               <form onSubmit={handleSaveRule} className="space-y-3.5">
                 <div className="grid grid-cols-2 gap-3">
@@ -1316,7 +1433,7 @@ export default function AdminPricingPage() {
                   <button
                     type="submit"
                     disabled={isSaving}
-                    className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 shadow-xs transition-colors cursor-pointer"
+                    className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 cursor-pointer"
                   >
                     {isSaving ? 'Saving...' : editingRuleId === null ? 'Save Rule' : 'Update Rule'}
                   </button>

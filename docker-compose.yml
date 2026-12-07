@@ -80,6 +80,9 @@ services:
     container_name: swiftdrop-auth
     environment:
       <<: *db-env
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_MOCK_ENABLED: ${GOOGLE_MOCK_ENABLED:-true}
+      APPLE_MOCK_ENABLED: ${APPLE_MOCK_ENABLED:-true}
     ports:
       - "8081:8081"
     depends_on: *depends-infra
@@ -93,8 +96,12 @@ services:
     container_name: swiftdrop-parcel
     environment:
       <<: *db-env
-      STORAGE_TYPE: local
+      STORAGE_TYPE: ${STORAGE_TYPE:-local}
       PROOFS_DIR: /app/uploads/proofs
+      AWS_S3_BUCKET_NAME: ${AWS_S3_BUCKET_NAME:-swiftdrop-delivery-proofs}
+      AWS_REGION: ${AWS_REGION:-ap-southeast-2}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
     volumes:
       - swiftdrop-uploads:/app/uploads
     ports:
@@ -111,6 +118,19 @@ services:
     environment:
       <<: *db-env
       AUTH_SERVICE_URL: http://auth-service:8081
+      SPRING_MAIL_HOST: ${SPRING_MAIL_HOST:-localhost}
+      SPRING_MAIL_PORT: ${SPRING_MAIL_PORT:-1025}
+      SPRING_MAIL_USERNAME: ${SPRING_MAIL_USERNAME:-}
+      SPRING_MAIL_PASSWORD: ${SPRING_MAIL_PASSWORD:-}
+      SPRING_MAIL_SMTP_AUTH: ${SPRING_MAIL_SMTP_AUTH:-false}
+      SPRING_MAIL_SMTP_STARTTLS: ${SPRING_MAIL_SMTP_STARTTLS:-false}
+      NOTIFICATION_FROM_EMAIL: ${NOTIFICATION_FROM_EMAIL:-no-reply@swiftdrop.lk}
+      APP_NOTIFICATION_TRACKING_BASE_URL: ${APP_NOTIFICATION_TRACKING_BASE_URL:-http://localhost:3000/track/}
+      SMS_PROVIDER: ${SMS_PROVIDER:-mock}
+      NOTIFICATION_SMS_MOCK_ENABLED: ${NOTIFICATION_SMS_MOCK_ENABLED:-true}
+      TEXTLK_API_URL: ${TEXTLK_API_URL:-https://app.text.lk/api/v3/sms/send}
+      TEXTLK_API_TOKEN: ${TEXTLK_API_TOKEN:-}
+      TEXTLK_SENDER_ID: ${TEXTLK_SENDER_ID:-TextLKDemo}
     ports:
       - "8083:8083"
     depends_on: *depends-infra
@@ -153,6 +173,7 @@ services:
       PARCEL_SERVICE_URL: http://parcel-service:8082
       PARCEL_SERVICE_WS_URL: ws://parcel-service:8082
       NOTIFICATION_SERVICE_URL: http://notification-webhook-service:8083
+      AI_SERVICE_URL: http://ai-assistant-service:8084
       CORS_ALLOWED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
     ports:
       - "8080:8080"
@@ -169,6 +190,7 @@ services:
         # Baked into the browser bundle: must be reachable from YOUR BROWSER, so localhost
         NEXT_PUBLIC_API_URL: http://localhost:8080
         NEXT_PUBLIC_WEBSOCKET_URL: http://localhost:8080/ws-swiftdrop
+        NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     image: swiftdrop/frontend:local
     container_name: swiftdrop-frontend
     restart: on-failure

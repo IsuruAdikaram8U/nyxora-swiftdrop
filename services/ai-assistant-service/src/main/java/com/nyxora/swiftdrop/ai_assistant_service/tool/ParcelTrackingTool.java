@@ -56,11 +56,14 @@ public class ParcelTrackingTool {
             @ToolParam(description = "The SwiftDrop tracking number (e.g. SD-20261107-7K9P2X or SWIFT-100234)")
             String trackingNumber) {
 
-        // Identity isolation: Obtain caller identity strictly from trusted security context.
+        // Identity isolation: Obtain caller identity strictly from trusted security context when present.
+        // Public tracking-page callers may be unauthenticated; only non-PII operational tracking data is returned.
         UserIdentity caller = UserContextHolder.getContext();
-        if (caller != null) {
+        if (caller != null && caller.userId() != null && !caller.userId().isBlank()) {
             log.info("Parcel tracking requested by trusted identity: userId={}, role={}",
                     caller.userId(), caller.role());
+        } else {
+            log.info("Parcel tracking requested by public (unauthenticated) caller");
         }
 
         if (trackingNumber == null || trackingNumber.trim().isBlank()) {
@@ -76,10 +79,10 @@ public class ParcelTrackingTool {
                     "Invalid tracking number format. Format must be SD-YYYYMMDD-XXXXXX or SWIFT-XXXX.");
         }
 
-        // Live downstream parcel service integration
+        // Live downstream parcel service integration (public tracking endpoint; ownership is not enforced upstream)
         if (parcelServiceClient == null) {
             return ParcelTrackingResult.unavailable(
-                    "Live SwiftDrop parcel tracking service is currently synchronizing with the warehouse network and is temporarily unavailable."
+                    "Parcel tracking is temporarily unavailable right now. Please try again in a moment."
             );
         }
 
@@ -90,13 +93,13 @@ public class ParcelTrackingTool {
             log.error("Failed to connect to parcel service for tracking number {}: {}",
                     PiiMaskingUtil.maskText(normalized), PiiMaskingUtil.maskText(ex.getMessage()));
             return ParcelTrackingResult.unavailable(
-                    "Live SwiftDrop parcel tracking service is currently synchronizing with the warehouse network and is temporarily unavailable."
+                    "Parcel tracking is temporarily unavailable right now. Please try again in a moment."
             );
         }
 
         if (trackingOpt.isEmpty()) {
             return ParcelTrackingResult.invalidInput(
-                    "Parcel with tracking number '" + normalized + "' was not found.");
+                    "Parcel with tracking number '" + normalized + "' was not found. Please double-check the number and try again.");
         }
 
         ParcelTrackingResponseDto parcel = trackingOpt.get();

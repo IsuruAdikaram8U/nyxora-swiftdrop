@@ -1,0 +1,113 @@
+# SwiftDrop – public deployment overrides (AWS EC2 or any single Linux server)
+#
+# Use together with the normal compose file:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Needs a git-ignored .env next to this file:
+#   PUBLIC_URL=http://52.62.33.83            (what users type in the browser; https://<domain> if you have one)
+#   SITE_ADDRESS=:80                         (Caddy address: ":80" for plain http on an IP, or the domain name for automatic HTTPS)
+#   JWT_SECRET=<64+ random hex chars>
+#   POSTGRES_PASSWORD=<random password>
+# Optional, for S3 delivery-proof uploads (never committed):
+#   STORAGE_TYPE=s3, AWS_S3_BUCKET_NAME, AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+# Optional, for real Gmail SMTP emails & Text.lk SMS (never committed):
+#   SPRING_MAIL_HOST, SPRING_MAIL_PORT, SPRING_MAIL_USERNAME, SPRING_MAIL_PASSWORD, NOTIFICATION_FROM_EMAIL
+#   SMS_PROVIDER=textlk, TEXTLK_API_TOKEN, TEXTLK_SENDER_ID
+#
+# What this changes compared with local development:
+#   - Caddy is the only public entry point (ports 80/443).
+#     /api/*, /ws-swiftdrop*, /actuator/* -> api-gateway:8080, everything else -> frontend:3000
+#   - All other host ports are removed, so Postgres, RabbitMQ and the services are reachable
+#     only inside the Docker network.
+#   - The frontend is built for $PUBLIC_URL and the gateway only accepts that CORS origin.
+#   - Each container gets a memory limit so five JVMs fit on one 8 GB server.
+# Requires Docker Compose v2.24+ (for !reset).
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: swiftdrop-caddy
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+      - api-gateway
+    networks:
+      - swiftdrop-net
+
+  frontend:
+    build:
+      args:
+        NEXT_PUBLIC_API_URL: ${PUBLIC_URL:?Set PUBLIC_URL in .env}
+        NEXT_PUBLIC_WEBSOCKET_URL: ${PUBLIC_URL}/ws-swiftdrop
+        NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    image: swiftdrop/frontend:prod
+    restart: unless-stopped
+    ports: !reset []
+    mem_limit: 512m
+
+  api-gateway:
+    environment:
+      CORS_ALLOWED_ORIGINS: ${PUBLIC_URL}
+    restart: unless-stopped
+    ports: !reset []
+    mem_limit: 640m
+
+  auth-service:
+    environment:
+      # Real Google tokens only in production: sandbox "google_demo_<email>" tokens would let
+      # anyone sign in as any existing user by email.
+      GOOGLE_MOCK_ENABLED: "false"
+      APPLE_MOCK_ENABLED: "false"
+    restart: unless-stopped
+    ports: !reset []
+    mem_limit: 896m
+
+  parcel-service:
+    environment:
+      APP_WEBSOCKET_ALLOWED_ORIGINS: ${PUBLIC_URL}
+      # Delivery-proof storage. Without these it falls back to local container storage.
+      STORAGE_TYPE: ${STORAGE_TYPE:-local}
+      AWS_S3_BUCKET_NAME: ${AWS_S3_BUCKET_NAME:-swiftdrop-delivery-proofs}
+      AWS_REGION: ${AWS_REGION:-ap-southeast-2}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    restart: unless-stopped
+    ports: !reset []
+    mem_limit: 896m
+
+  notification-webhook-service:
+    environment:
+      APP_NOTIFICATION_TRACKING_BASE_URL: ${PUBLIC_URL}/track/
+      SPRING_MAIL_SMTP_AUTH: ${SPRING_MAIL_SMTP_AUTH:-true}
+      SPRING_MAIL_SMTP_STARTTLS: ${SPRING_MAIL_SMTP_STARTTLS:-true}
+    restart: unless-stopped
+    ports: !reset []
+    mem_limit: 768m
+
+  ai-assistant-service:
+    restart: unless-stopped
+    ports: !reset []
+    mem_limit: 640m
+
+  postgres:
+    restart: unless-stopped
+    ports: !reset []
+    mem_limit: 768m
+
+  rabbitmq:
+    restart: unless-stopped
+    ports: !reset []
+    mem_limit: 512m
+
+volumes:
+  caddy_data:
+  caddy_config:

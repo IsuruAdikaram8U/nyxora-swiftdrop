@@ -139,9 +139,12 @@ public class CourierExecutionController {
         UUID courierId = resolveCourierId(xCourierId, xUserId);
 
         // Security check: Verify the courier owns this parcel before granting upload authorization
-        courierExecutionService.getCourierParcelById(courierId, parcelId);
+        CourierParcelCardDto parcel = courierExecutionService.getCourierParcelById(courierId, parcelId);
+        String trackingNumber = parcel != null ? parcel.getTrackingNumber() : null;
 
-        PresignedProofResponseDto response = proofStorageService.generatePresignedUrl(parcelId, filename, contentType);
+        PresignedProofResponseDto response = trackingNumber != null
+                ? proofStorageService.generatePresignedUrl(parcelId, trackingNumber, filename, contentType)
+                : proofStorageService.generatePresignedUrl(parcelId, filename, contentType);
         if (response == null) {
             return ResponseEntity.noContent().build();
         }
@@ -166,10 +169,13 @@ public class CourierExecutionController {
         UUID courierId = resolveCourierId(xCourierId, xUserId);
 
         // Security check: Verify the courier owns this parcel before accepting upload
-        courierExecutionService.getCourierParcelById(courierId, parcelId);
+        CourierParcelCardDto parcel = courierExecutionService.getCourierParcelById(courierId, parcelId);
+        String trackingNumber = parcel != null ? parcel.getTrackingNumber() : null;
 
         log.info("Courier {} uploading delivery proof for parcel {}", courierId, parcelId);
-        ProofUploadResponseDto response = proofStorageService.storeProof(parcelId, file);
+        ProofUploadResponseDto response = trackingNumber != null
+                ? proofStorageService.storeProof(parcelId, trackingNumber, file)
+                : proofStorageService.storeProof(parcelId, file);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 

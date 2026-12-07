@@ -1,12 +1,22 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { Suspense, useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import AppShell from '@/components/layout/AppShell';
 import CourierShiftToggle from '@/components/courier/CourierShiftToggle';
+import PwaInstallBanner from '@/components/courier/PwaInstallBanner';
 import { getCourierRunsheet, updateParcelStatus } from '@/services/courierService';
-import { CourierParcelCard, CourierRunsheetResponse, ParcelStatus } from '@/types/courier';
+import {
+  CourierParcelCard,
+  CourierRunsheetResponse,
+  ParcelStatus,
+  formatFailureReason,
+} from '@/types/courier';
 import { useToast } from '@/components/layout/ToastContext';
+import LiveConnectionBadge from '@/components/tracking/LiveConnectionBadge';
+import { useStompTopic } from '@/lib/websocket';
+import type { PortalParcelUpdate } from '@/types/tracking';
 import {
   Package,
   Truck,
@@ -26,15 +36,107 @@ import {
 
 type RunsheetTab = 'ASSIGNED' | 'PICKED_UP' | 'IN_TRANSIT' | 'OUT_FOR_DELIVERY' | 'FAILED';
 
-export default function CourierRunsheetPage() {
+const ACTIVE_TAB_STORAGE_KEY = 'swiftdrop_courier_runsheet_tab';
+const VALID_TABS: RunsheetTab[] = ['ASSIGNED', 'PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'FAILED'];
+
+function readSavedSessionTab(): RunsheetTab {
+  if (typeof window === 'undefined') return 'ASSIGNED';
+  try {
+    const saved = window.sessionStorage.getItem(ACTIVE_TAB_STORAGE_KEY) as RunsheetTab | null;
+    if (saved && VALID_TABS.includes(saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors in private browsing modes
+  }
+  return 'ASSIGNED';
+}
+
+function CourierRunsheetContent({ initialUrlTab }: { initialUrlTab: RunsheetTab | null }) {
   const toast = useToast();
 
   const [runsheet, setRunsheet] = useState<CourierRunsheetResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeTab, setActiveTab] = useState<RunsheetTab>('ASSIGNED');
+  const [activeTab, setActiveTabState] = useState<RunsheetTab>(initialUrlTab ?? 'ASSIGNED');
+  const [tabReady, setTabReady] = useState<boolean>(initialUrlTab !== null);
   const [searchQuery, setSearchQuery] = useState('');
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
+
+  const tabBarRef = useRef<HTMLDivElement | null>(null);
+  const tabButtonRefs = useRef<Partial<Record<RunsheetTab, HTMLButtonElement | null>>>({});
+  const prevTabIndexRef = useRef<number | null>(null);
+
+  // Sync URL tab into sessionStorage or restore saved tab before paint when no URL param is given
+  const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+  useIsomorphicLayoutEffect(() => {
+    if (initialUrlTab) {
+      try {
+        window.sessionStorage.setItem(ACTIVE_TAB_STORAGE_KEY, initialUrlTab);
+      } catch {
+        // Ignore storage errors
+      }
+      setActiveTabState(initialUrlTab);
+      setTabReady(true);
+      return;
+    }
+    const restoredTab = readSavedSessionTab();
+    setActiveTabState(restoredTab);
+    setTabReady(true);
+  }, [initialUrlTab]);
+
+  const setActiveTab = useCallback((tab: RunsheetTab) => {
+    setActiveTabState(tab);
+    try {
+      window.sessionStorage.setItem(ACTIVE_TAB_STORAGE_KEY, tab);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  // Direction-aware auto-scroll for the horizontal stage tab bar on mobile:
+  // - Moving forward shifts the active tab toward the left so upcoming tabs on the right appear.
+  // - Moving backward shifts the active tab toward the right so previous tabs on the left appear.
+  // - Initial load centers the active tab so both neighboring stages are reachable.
+  useEffect(() => {
+    if (!tabReady) return;
+    const currentIndex = VALID_TABS.indexOf(activeTab);
+    const prevIndex = prevTabIndexRef.current;
+    prevTabIndexRef.current = currentIndex;
+
+    const container = tabBarRef.current;
+    const activeButton = tabButtonRefs.current[activeTab];
+    if (!container || !activeButton) return;
+
+    const maxScroll = container.scrollWidth - container.clientWidth;
+    if (maxScroll <= 0) return;
+
+    const buttonRect = activeButton.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
+    const buttonLeft = buttonRect.left - containerRect.left + container.scrollLeft;
+    const buttonRight = buttonLeft + buttonRect.width;
+    const edgePeek = Math.min(72, container.clientWidth * 0.22);
+
+    let desiredLeft: number;
+    if (prevIndex !== null && currentIndex > prevIndex) {
+      // Navigating forward: shift active tab left to reveal next 1-2 tabs on the right
+      desiredLeft = buttonLeft - edgePeek;
+    } else if (prevIndex !== null && currentIndex < prevIndex) {
+      // Navigating backward: shift active tab right to reveal previous 1-2 tabs on the left
+      desiredLeft = buttonRight - (container.clientWidth - edgePeek);
+    } else {
+      // Initial mount / direct URL tab: center the active tab
+      desiredLeft = buttonLeft - (container.clientWidth - buttonRect.width) / 2;
+    }
+
+    const targetLeft = Math.max(0, Math.min(desiredLeft, maxScroll));
+
+    if (typeof container.scrollTo === 'function') {
+      container.scrollTo({ left: targetLeft, behavior: 'smooth' });
+    } else {
+      container.scrollLeft = targetLeft;
+    }
+  }, [activeTab, tabReady]);
 
   const fetchRunsheet = useCallback(async (isManualRefresh = false) => {
     if (isManualRefresh) setRefreshing(true);
@@ -58,6 +160,21 @@ export default function CourierRunsheetPage() {
     return () => window.clearTimeout(timeoutId);
   }, [fetchRunsheet]);
 
+  const handleLiveRunsheetUpdate = useCallback(
+    (update: PortalParcelUpdate) => {
+      void fetchRunsheet(false);
+      if (update.eventType === 'PARCEL_ASSIGNED' && update.trackingNumber) {
+        toast.success(`New parcel assigned to your runsheet: ${update.trackingNumber}`);
+      }
+    },
+    [fetchRunsheet, toast]
+  );
+
+  const courierTopic = runsheet?.courierId
+    ? `/topic/couriers/${encodeURIComponent(runsheet.courierId)}`
+    : null;
+  const liveConnectionStatus = useStompTopic(courierTopic, handleLiveRunsheetUpdate);
+
   // Quick action: Confirm pickup directly from runsheet
   const handleConfirmPickup = async (parcelId: string, trackingNumber: string) => {
     setActionInProgress(parcelId);
@@ -68,7 +185,6 @@ export default function CourierRunsheetPage() {
       });
       toast.success(`Parcel ${trackingNumber} marked as PICKED UP!`);
       await fetchRunsheet();
-      setActiveTab('PICKED_UP');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to update pickup status.';
       toast.error(msg);
@@ -82,49 +198,49 @@ export default function CourierRunsheetPage() {
       case 'ASSIGNED':
       case 'CREATED':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
-            <Clock className="w-3 h-3" /> Ready for Pickup
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap shrink-0">
+            <Clock className="w-3 h-3 shrink-0" /> Ready for Pickup
           </span>
         );
       case 'PICKED_UP':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-50 text-sky-700 border border-sky-200">
-            <Package className="w-3 h-3" /> Picked Up
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-50 text-sky-700 border border-sky-200 whitespace-nowrap shrink-0">
+            <Package className="w-3 h-3 shrink-0" /> Picked Up
           </span>
         );
       case 'IN_TRANSIT':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-            <Truck className="w-3 h-3" /> In Transit
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap shrink-0">
+            <Truck className="w-3 h-3 shrink-0" /> In Transit
           </span>
         );
       case 'OUT_FOR_DELIVERY':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-            <Navigation className="w-3 h-3 text-emerald-600 animate-pulse" /> Out for Delivery
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap shrink-0">
+            <Navigation className="w-3 h-3 text-emerald-600 animate-pulse shrink-0" /> Out for Delivery
           </span>
         );
       case 'FAILED':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
-            <AlertTriangle className="w-3 h-3" /> Attempt Failed
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap shrink-0">
+            <AlertTriangle className="w-3 h-3 shrink-0" /> Attempt Failed
           </span>
         );
       case 'DELIVERED':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">
-            <CheckCircle2 className="w-3 h-3" /> Delivered
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap shrink-0">
+            <CheckCircle2 className="w-3 h-3 shrink-0" /> Delivered
           </span>
         );
       case 'RETURNED_TO_SENDER':
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-300">
-            <ShieldAlert className="w-3 h-3" /> Returned to Sender
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-300 whitespace-nowrap shrink-0">
+            <ShieldAlert className="w-3 h-3 shrink-0" /> Returning to Sender
           </span>
         );
       default:
         return (
-          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 whitespace-nowrap shrink-0">
             {status}
           </span>
         );
@@ -133,13 +249,22 @@ export default function CourierRunsheetPage() {
 
   const filterParcels = (parcels: CourierParcelCard[]) => {
     if (!searchQuery.trim()) return parcels;
-    const query = searchQuery.toLowerCase();
-    return parcels.filter(
-      (p) =>
-        p.trackingNumber.toLowerCase().includes(query) ||
-        p.recipientName.toLowerCase().includes(query) ||
-        p.dropoffAddress.toLowerCase().includes(query) ||
-        p.pickupAddress.toLowerCase().includes(query)
+    const query = searchQuery.trim().toLowerCase();
+    return parcels.filter((p) =>
+      [
+        p.trackingNumber,
+        p.recipientName,
+        p.recipientPhone,
+        p.pickupAddress,
+        p.dropoffAddress,
+        p.originZoneName,
+        p.originHubLocation,
+        p.destinationZoneName,
+        p.destinationHubLocation,
+        p.lastFailureReason,
+        formatFailureReason(p.lastFailureReason),
+        p.lastFailureNote,
+      ].some((field) => field?.toLowerCase().includes(query))
     );
   };
 
@@ -178,7 +303,7 @@ export default function CourierRunsheetPage() {
       items: filterParcels(assignedAll),
       emptyTitle: 'No assigned pickups',
       emptyDesc: 'All assigned pickup requests have been collected or none assigned yet.',
-      activeClass: 'bg-white text-indigo-700 shadow-xs',
+      activeClass: 'bg-indigo-600 text-white shadow-sm',
       metricActiveClass: 'bg-indigo-50/80 border-indigo-200 shadow-xs',
       metricLabelClass: 'text-indigo-700',
       metricValueClass: 'text-indigo-900',
@@ -190,7 +315,7 @@ export default function CourierRunsheetPage() {
       items: filterParcels(pickedUpAll),
       emptyTitle: 'No picked up parcels',
       emptyDesc: 'Confirm pickups from the Assigned tab to move them here.',
-      activeClass: 'bg-white text-sky-700 shadow-xs',
+      activeClass: 'bg-sky-600 text-white shadow-sm',
       metricActiveClass: 'bg-sky-50/80 border-sky-200 shadow-xs',
       metricLabelClass: 'text-sky-700',
       metricValueClass: 'text-sky-900',
@@ -202,7 +327,7 @@ export default function CourierRunsheetPage() {
       items: filterParcels(inTransitAll),
       emptyTitle: 'No parcels in transit',
       emptyDesc: 'Parcels traveling between origin and destination hubs will appear here.',
-      activeClass: 'bg-white text-amber-700 shadow-xs',
+      activeClass: 'bg-amber-600 text-white shadow-sm',
       metricActiveClass: 'bg-amber-50/80 border-amber-200 shadow-xs',
       metricLabelClass: 'text-amber-700',
       metricValueClass: 'text-amber-900',
@@ -214,7 +339,7 @@ export default function CourierRunsheetPage() {
       items: filterParcels(outForDeliveryAll),
       emptyTitle: 'No parcels out for delivery',
       emptyDesc: 'Parcels dispatched for final doorstep delivery will appear here.',
-      activeClass: 'bg-white text-emerald-700 shadow-xs',
+      activeClass: 'bg-emerald-600 text-white shadow-sm',
       metricActiveClass: 'bg-emerald-50/80 border-emerald-200 shadow-xs',
       metricLabelClass: 'text-emerald-700',
       metricValueClass: 'text-emerald-900',
@@ -226,7 +351,7 @@ export default function CourierRunsheetPage() {
       items: filterParcels(failedAll),
       emptyTitle: 'No failed deliveries',
       emptyDesc: 'Any failed delivery attempts needing re-attempt or return will appear here.',
-      activeClass: 'bg-white text-rose-700 shadow-xs',
+      activeClass: 'bg-rose-600 text-white shadow-sm',
       metricActiveClass: 'bg-rose-50/80 border-rose-200 shadow-xs',
       metricLabelClass: 'text-rose-700',
       metricValueClass: 'text-rose-900',
@@ -240,22 +365,26 @@ export default function CourierRunsheetPage() {
   return (
     <AppShell>
       <div className="max-w-5xl mx-auto space-y-4 sm:space-y-6 pb-12">
+        {/* PWA Install Prompt Banner (Mobile & Desktop) */}
+        <PwaInstallBanner />
+
         {/* Top Header Card */}
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm border border-slate-200/80">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center text-white shadow-sm shadow-emerald-200">
+                <div className="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center text-white shadow-sm shadow-emerald-200 shrink-0">
                   <Truck className="w-5 h-5" />
                 </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 className="text-lg sm:text-2xl font-bold text-slate-900 tracking-tight">
                       Courier Runsheet
                     </h1>
-                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap shrink-0">
                       Active Total: {runsheet ? runsheet.totalActiveParcels : 0}
                     </span>
+                    <LiveConnectionBadge status={liveConnectionStatus} />
                   </div>
                   <p className="text-xs text-slate-500 font-medium">
                     Daily Active Pickup & Delivery Tasks
@@ -264,15 +393,15 @@ export default function CourierRunsheetPage() {
               </div>
             </div>
 
-            {/* Shift Availability Toggle */}
-            <div className="w-full sm:w-auto">
+            {/* Shift Availability Toggle (hidden on mobile since Navbar already displays it) */}
+            <div className="hidden sm:block sm:w-auto shrink-0">
               <CourierShiftToggle />
             </div>
           </div>
 
-          {/* Quick Stage Metrics Bar */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 mt-4 pt-4 border-t border-slate-100">
-            {(['ASSIGNED', 'PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY'] as RunsheetTab[]).map((tabKey) => {
+          {/* Quick Stage Metrics Bar (Read-only summary counters) */}
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-3 mt-4 pt-4 border-t border-slate-100">
+            {tabOrder.map((tabKey) => {
               const cfg = stageConfig[tabKey];
               const rawCount =
                 tabKey === 'ASSIGNED'
@@ -281,18 +410,17 @@ export default function CourierRunsheetPage() {
                   ? pickedUpAll.length
                   : tabKey === 'IN_TRANSIT'
                   ? inTransitAll.length
-                  : outForDeliveryAll.length;
+                  : tabKey === 'OUT_FOR_DELIVERY'
+                  ? outForDeliveryAll.length
+                  : failedAll.length;
               return (
                 <div
                   key={tabKey}
-                  onClick={() => setActiveTab(tabKey)}
-                  className={`rounded-xl p-3 flex flex-col items-center justify-between border cursor-pointer transition-all ${
-                    activeTab === tabKey
-                      ? cfg.metricActiveClass
-                      : 'bg-slate-50 border-slate-200/60 hover:bg-slate-100/60'
+                  className={`rounded-xl p-2.5 sm:p-3 flex flex-col items-center justify-between border bg-slate-50 border-slate-200/60 ${
+                    tabKey === 'FAILED' ? 'col-span-2 sm:col-span-1' : ''
                   }`}
                 >
-                  <span className={`text-[11px] font-semibold uppercase tracking-wider whitespace-nowrap ${cfg.metricLabelClass}`}>
+                  <span className={`text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider whitespace-nowrap ${cfg.metricLabelClass}`}>
                     {cfg.shortLabel}
                   </span>
                   <p className={`text-xl sm:text-2xl font-extrabold mt-1 ${cfg.metricValueClass}`}>
@@ -328,32 +456,36 @@ export default function CourierRunsheetPage() {
         </div>
 
         {/* Stage Tab Navigation */}
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 bg-white/70 p-1 rounded-xl backdrop-blur-xs">
+        <div
+          ref={tabBarRef}
+          className="relative flex items-center gap-1.5 overflow-x-auto scroll-smooth border border-slate-200 bg-slate-100/90 p-1.5 rounded-xl"
+        >
           {tabOrder.map((tabKey) => {
             const cfg = stageConfig[tabKey];
-            const count =
-              tabKey === 'ASSIGNED'
-                ? assignedAll.length
-                : tabKey === 'PICKED_UP'
-                ? pickedUpAll.length
-                : tabKey === 'IN_TRANSIT'
-                ? inTransitAll.length
-                : tabKey === 'OUT_FOR_DELIVERY'
-                ? outForDeliveryAll.length
-                : failedAll.length;
+            const isActive = tabReady && activeTab === tabKey;
+            const count = cfg.items.length;
             return (
               <button
                 key={tabKey}
+                ref={(el) => {
+                  tabButtonRefs.current[tabKey] = el;
+                }}
                 onClick={() => setActiveTab(tabKey)}
-                className={`flex-1 min-w-fit px-3 py-2.5 text-center font-semibold text-xs sm:text-sm rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
-                  activeTab === tabKey
+                className={`flex-1 min-w-fit shrink-0 px-2.5 sm:px-3 py-2 text-center font-semibold text-xs sm:text-sm rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  isActive
                     ? cfg.activeClass
-                    : 'text-slate-500 hover:text-slate-900'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/80'
                 }`}
               >
                 {cfg.icon}
                 <span>{cfg.label}</span>
-                <span className="px-1.5 py-0.2 rounded-full text-[11px] bg-slate-100 text-slate-700">
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[11px] font-bold leading-none ${
+                    isActive
+                      ? 'bg-white/25 text-white'
+                      : 'bg-slate-200/80 text-slate-700'
+                  }`}
+                >
                   {count}
                 </span>
               </button>
@@ -380,20 +512,20 @@ export default function CourierRunsheetPage() {
               currentStage.items.map((parcel) => (
                 <div
                   key={parcel.id}
-                  className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-2xs hover:shadow-xs transition-shadow space-y-3"
+                  className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-2xs hover:shadow-xs transition-shadow space-y-3 overflow-hidden"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="font-mono font-bold text-sm text-slate-900 tracking-wider">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
+                      <span className="font-mono font-bold text-sm text-slate-900 tracking-wider block truncate">
                         {parcel.trackingNumber}
                       </span>
-                      <p className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
+                      <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1 gap-y-0.5 mt-0.5">
                         <span>{parcel.originZoneName || 'Zone A'}</span>
-                        <ArrowRight className="w-3 h-3 text-slate-400" />
+                        <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" />
                         <span>{parcel.destinationZoneName || 'Zone B'}</span>
                       </p>
                       {parcel.destinationHubLocation && (
-                        <p className="text-[11px] text-indigo-600/80 mt-0.5 truncate max-w-md">
+                        <p className="text-[11px] text-indigo-600/80 mt-0.5 break-words sm:truncate sm:max-w-md">
                           Hub: {parcel.destinationHubLocation}
                         </p>
                       )}
@@ -405,42 +537,42 @@ export default function CourierRunsheetPage() {
                   <div className="bg-slate-50 p-3 rounded-xl border border-slate-100 text-xs space-y-1.5">
                     <div className="flex items-start gap-2">
                       <MapPin className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                           Pickup Address
                         </span>
-                        <p className="text-slate-800 font-medium">{parcel.pickupAddress}</p>
+                        <p className="text-slate-800 font-medium break-words">{parcel.pickupAddress}</p>
                       </div>
                     </div>
                   </div>
 
                   {/* Parcel Specs & Action Buttons */}
-                  <div className="flex items-center justify-between pt-1">
-                    <div className="text-xs text-slate-600">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+                    <div className="text-xs text-slate-600 min-w-0">
                       <span className="font-medium text-slate-800">{parcel.weightKg} kg</span> •{' '}
                       <span className="text-slate-500">{parcel.parcelSize}</span> •{' '}
-                      <span className="font-semibold text-emerald-700">
+                      <span className="font-semibold text-emerald-700 whitespace-nowrap">
                         LKR {Number(parcel.estimatedFee).toFixed(2)}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
                       <button
                         onClick={() => handleConfirmPickup(parcel.id, parcel.trackingNumber)}
                         disabled={actionInProgress === parcel.id}
-                        className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-2xs disabled:opacity-50"
+                        className="px-3.5 py-2 sm:px-3 sm:py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors shadow-2xs disabled:opacity-50 cursor-pointer"
                       >
                         {actionInProgress === parcel.id ? (
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
                         ) : (
-                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                         )}
                         Confirm Pickup
                       </button>
 
                       <Link
                         href={`/courier/deliver/${parcel.id}`}
-                        className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors"
+                        className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors shrink-0"
                         title="View Details"
                       >
                         <ChevronRight className="w-4 h-4" />
@@ -464,29 +596,29 @@ export default function CourierRunsheetPage() {
               currentStage.items.map((parcel) => (
                 <div
                   key={parcel.id}
-                  className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-2xs hover:shadow-xs transition-shadow space-y-3"
+                  className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-2xs hover:shadow-xs transition-shadow space-y-3 overflow-hidden"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="font-mono font-bold text-sm text-slate-900 tracking-wider">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
+                      <span className="font-mono font-bold text-sm text-slate-900 tracking-wider block truncate">
                         {parcel.trackingNumber}
                       </span>
-                      <p className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
+                      <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1 gap-y-0.5 mt-0.5">
                         <span>{parcel.originZoneName || 'Zone A'}</span>
-                        <ArrowRight className="w-3 h-3 text-slate-400" />
+                        <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" />
                         <span>{parcel.destinationZoneName || 'Zone B'}</span>
                       </p>
                       {parcel.destinationHubLocation && (
-                        <p className="text-[11px] text-indigo-600/80 mt-0.5 truncate max-w-md">
+                        <p className="text-[11px] text-indigo-600/80 mt-0.5 break-words sm:truncate sm:max-w-md">
                           Hub: {parcel.destinationHubLocation}
                         </p>
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-col items-end sm:flex-row sm:items-center gap-1.5 shrink-0">
                       {parcel.failureCount > 0 && (
-                        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                          <AlertTriangle className="w-2.5 h-2.5" />
+                        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap shrink-0">
+                          <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
                           Attempt {parcel.failureCount}/3
                         </span>
                       )}
@@ -498,22 +630,22 @@ export default function CourierRunsheetPage() {
                   <div className="bg-slate-50 p-3 rounded-xl border border-slate-100 text-xs space-y-2">
                     <div className="flex items-start gap-2 pb-2 border-b border-slate-200/60">
                       <MapPin className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                           Pickup Address
                         </span>
-                        <p className="text-slate-700 font-medium">{parcel.pickupAddress}</p>
+                        <p className="text-slate-700 font-medium break-words">{parcel.pickupAddress}</p>
                       </div>
                     </div>
 
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2">
+                      <div className="flex items-start gap-2 min-w-0 flex-1">
                         <MapPin className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                        <div>
+                        <div className="min-w-0 flex-1">
                           <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                             Dropoff Address
                           </span>
-                          <p className="text-slate-800 font-medium">{parcel.dropoffAddress}</p>
+                          <p className="text-slate-800 font-medium break-words">{parcel.dropoffAddress}</p>
                         </div>
                       </div>
 
@@ -521,50 +653,79 @@ export default function CourierRunsheetPage() {
                       {parcel.recipientPhone && (
                         <a
                           href={`tel:${parcel.recipientPhone}`}
-                          className="flex items-center gap-1 px-2.5 py-1 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-lg text-xs font-semibold border border-emerald-200 transition-colors shrink-0"
+                          className="flex items-center gap-1 px-2.5 py-1 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-lg text-xs font-semibold border border-emerald-200 transition-colors whitespace-nowrap shrink-0"
                           title="Call Recipient"
                         >
-                          <Phone className="w-3 h-3" />
+                          <Phone className="w-3 h-3 shrink-0" />
                           Call
                         </a>
                       )}
                     </div>
 
-                    <div className="text-[11px] text-slate-500 pl-6">
+                    <div className="text-[11px] text-slate-500 pl-6 break-words">
                       Recipient: <span className="font-semibold text-slate-700">{parcel.recipientName}</span>
                     </div>
                   </div>
 
+                  {/* Last Failure Reason Banner (shown on failed or previously-failed parcels) */}
+                  {parcel.failureCount > 0 && parcel.lastFailureReason && (
+                    <div className="flex items-start gap-2 p-2.5 rounded-xl bg-rose-50/90 border border-rose-200/80 text-xs">
+                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p className="font-semibold text-rose-900 break-words">
+                          <span className="text-[10px] uppercase tracking-wider text-rose-600 block sm:inline sm:mr-1.5">
+                            Last Failure Reason:
+                          </span>
+                          {formatFailureReason(parcel.lastFailureReason)}
+                        </p>
+                        {parcel.lastFailureNote &&
+                          parcel.lastFailureNote !== `Delivery failed: ${parcel.lastFailureReason}` && (
+                            <p className="text-[11px] text-rose-700 break-words">
+                              Note: {parcel.lastFailureNote}
+                            </p>
+                          )}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Action Bar */}
-                  <div className="flex items-center justify-between pt-1">
-                    <div className="text-xs text-slate-600">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+                    <div className="text-xs text-slate-600 min-w-0">
                       <span className="font-medium text-slate-800">{parcel.weightKg} kg</span> •{' '}
-                      <span className="font-semibold text-emerald-700">
+                      <span className="font-semibold text-emerald-700 whitespace-nowrap">
                         LKR {Number(parcel.estimatedFee).toFixed(2)}
                       </span>
                     </div>
 
                     <Link
                       href={`/courier/deliver/${parcel.id}`}
-                      className={`px-4 py-2 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-2xs ${
+                      className={`px-4 py-2 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 ml-auto transition-colors shadow-2xs ${
                         parcel.currentStatus === 'PICKED_UP'
                           ? 'bg-sky-600 hover:bg-sky-700'
                           : parcel.currentStatus === 'IN_TRANSIT'
                           ? 'bg-amber-600 hover:bg-amber-700'
                           : parcel.currentStatus === 'FAILED'
-                          ? 'bg-rose-600 hover:bg-rose-700'
+                          ? parcel.failureCount >= 3
+                            ? 'bg-slate-800 hover:bg-slate-900'
+                            : 'bg-rose-600 hover:bg-rose-700'
                           : 'bg-emerald-600 hover:bg-emerald-700'
                       }`}
                     >
-                      <Navigation className="w-3.5 h-3.5" />
+                      {parcel.currentStatus === 'FAILED' && parcel.failureCount >= 3 ? (
+                        <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <Navigation className="w-3.5 h-3.5 shrink-0" />
+                      )}
                       {parcel.currentStatus === 'PICKED_UP'
                         ? 'Send to Transit'
                         : parcel.currentStatus === 'IN_TRANSIT'
                         ? 'Out for Delivery'
                         : parcel.currentStatus === 'FAILED'
-                        ? 'Retry Delivery'
+                        ? parcel.failureCount >= 3
+                          ? 'Return to Sender'
+                          : 'Retry Delivery'
                         : 'Complete Delivery'}
-                      <ChevronRight className="w-3.5 h-3.5 ml-0.5" />
+                      <ChevronRight className="w-3.5 h-3.5 ml-0.5 shrink-0" />
                     </Link>
                   </div>
                 </div>
@@ -574,5 +735,30 @@ export default function CourierRunsheetPage() {
         )}
       </div>
     </AppShell>
+  );
+}
+
+function CourierRunsheetWithSearchParams() {
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get('tab') as RunsheetTab | null;
+  const validUrlTab = tabParam && VALID_TABS.includes(tabParam) ? tabParam : null;
+  // Keying by validUrlTab guarantees Next.js never reuses a stale cached tab state on return navigation
+  return <CourierRunsheetContent key={validUrlTab ?? 'default'} initialUrlTab={validUrlTab} />;
+}
+
+export default function CourierRunsheetPage() {
+  return (
+    <Suspense
+      fallback={
+        <AppShell>
+          <div className="max-w-5xl mx-auto p-12 text-center bg-white rounded-2xl border border-slate-200 shadow-2xs">
+            <RefreshCw className="w-8 h-8 mx-auto text-emerald-600 animate-spin mb-3" />
+            <p className="text-sm font-medium text-slate-600">Loading daily runsheet...</p>
+          </div>
+        </AppShell>
+      }
+    >
+      <CourierRunsheetWithSearchParams />
+    </Suspense>
   );
 }

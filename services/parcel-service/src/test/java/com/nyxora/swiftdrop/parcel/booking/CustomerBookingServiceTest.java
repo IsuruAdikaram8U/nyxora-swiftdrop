@@ -13,6 +13,8 @@ import com.nyxora.swiftdrop.parcel.domain.enums.ParcelStatus;
 import com.nyxora.swiftdrop.parcel.domain.repository.DeliveryZoneRepository;
 import com.nyxora.swiftdrop.parcel.domain.repository.ParcelRepository;
 import com.nyxora.swiftdrop.parcel.domain.repository.ParcelStatusHistoryRepository;
+import com.nyxora.swiftdrop.parcel.exception.ResourceConflictException;
+import com.nyxora.swiftdrop.parcel.exception.ResourceNotFoundException;
 import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteRequest;
 import com.nyxora.swiftdrop.parcel.pricing.ParcelQuoteResponse;
 import com.nyxora.swiftdrop.parcel.pricing.PricingEngine;
@@ -26,9 +28,14 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -59,6 +66,9 @@ class CustomerBookingServiceTest {
 
     @Mock
     private RabbitTemplate rabbitTemplate;
+
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
 
     @InjectMocks
     private CustomerBookingServiceImpl customerBookingService;
@@ -322,6 +332,184 @@ class CustomerBookingServiceTest {
         assertThat(response.getAppliedTier()).isEqualTo(QuoteTier.STANDARD);
         assertThat(response.getCreatedAt()).isNotNull();
         assertThat(parcelCaptor.getValue().getRecipientEmail()).isNull();
+    }
+
+    @Test
+    @DisplayName("cancelParcel validates non-null parcelId and requesterUserId")
+    void cancelParcel_nullIds_throws() {
+        assertThatThrownBy(() -> customerBookingService.cancelParcel(null, senderUserId, null, Collections.emptyList()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Parcel ID cannot be null.");
+
+        assertThatThrownBy(() -> customerBookingService.cancelParcel(UUID.randomUUID(), null, null, Collections.emptyList()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Requester user ID cannot be null.");
+    }
+
+    @Test
+    @DisplayName("cancelParcel throws ResourceNotFoundException when parcel does not exist")
+    void cancelParcel_notFound_throws() {
+        UUID parcelId = UUID.randomUUID();
+        when(parcelRepository.findById(parcelId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> customerBookingService.cancelParcel(parcelId, senderUserId, null, Collections.emptyList()))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("cancelParcel throws AccessDeniedException for stranger or wrong merchant")
+    void cancelParcel_unauthorized_throwsAccessDenied() {
+        UUID parcelId = UUID.randomUUID();
+        UUID merchantId = UUID.randomUUID();
+        Parcel parcel = Parcel.builder()
+                .id(parcelId)
+                .senderUserId(senderUserId)
+                .merchantId(merchantId)
+                .currentStatus(ParcelStatus.CREATED)
+                .build();
+        when(parcelRepository.findById(parcelId)).thenReturn(Optional.of(parcel));
+
+        assertThatThrownBy(() -> customerBookingService.cancelParcel(parcelId, UUID.randomUUID(), null, null))
+                .isInstanceOf(AccessDeniedException.class);
+
+        assertThatThrownBy(() -> customerBookingService.cancelParcel(
+                parcelId, UUID.randomUUID(), UUID.randomUUID(), List.of(new SimpleGrantedAuthority("ROLE_MERCHANT"))))
+                .isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
+    @DisplayName("cancelParcel throws ResourceConflictException when parcel is dispatched or assigned")
+    void cancelParcel_dispatchedOrAssigned_throwsConflict() {
+        UUID parcelId = UUID.randomUUID();
+        Parcel inTransitParcel = Parcel.builder()
+                .id(parcelId)
+                .senderUserId(senderUserId)
+                .currentStatus(ParcelStatus.ASSIGNED)
+                .build();
+        when(parcelRepository.findById(parcelId)).thenReturn(Optional.of(inTransitParcel));
+
+        assertThatThrownBy(() -> customerBookingService.cancelParcel(
+                parcelId, senderUserId, null, List.of(new SimpleGrantedAuthority("ROLE_CUSTOMER"))))
+                .isInstanceOf(ResourceConflictException.class);
+
+        Parcel assignedCourierParcel = Parcel.builder()
+                .id(parcelId)
+                .senderUserId(senderUserId)
+                .assignedCourierId(UUID.randomUUID())
+                .currentStatus(ParcelStatus.CREATED)
+                .build();
+        when(parcelRepository.findById(parcelId)).thenReturn(Optional.of(assignedCourierParcel));
+
+        assertThatThrownBy(() -> customerBookingService.cancelParcel(
+                parcelId, senderUserId, null, List.of(new SimpleGrantedAuthority("ROLE_CUSTOMER"))))
+                .isInstanceOf(ResourceConflictException.class);
+    }
+
+    @Test
+    @DisplayName("cancelParcel deletes history and parcel for owning sender, merchant (X-Merchant-Id or userId), and admin")
+    void cancelParcel_authorizedRoles_deletesCleanly() {
+        UUID parcelId = UUID.randomUUID();
+        UUID merchantId = UUID.randomUUID();
+        Parcel parcel = Parcel.builder()
+                .id(parcelId)
+                .trackingNumber("SD-20261206-CAN001")
+                .senderUserId(senderUserId)
+                .merchantId(merchantId)
+                .currentStatus(ParcelStatus.CREATED)
+                .build();
+        when(parcelRepository.findById(parcelId)).thenReturn(Optional.of(parcel));
+
+        customerBookingService.cancelParcel(
+                parcelId, senderUserId, null, List.of(new SimpleGrantedAuthority("ROLE_CUSTOMER")));
+        customerBookingService.cancelParcel(
+                parcelId, UUID.randomUUID(), merchantId, List.of(new SimpleGrantedAuthority("ROLE_MERCHANT")));
+        customerBookingService.cancelParcel(
+                parcelId, merchantId, null, List.of(new SimpleGrantedAuthority("ROLE_MERCHANT")));
+        customerBookingService.cancelParcel(
+                parcelId, UUID.randomUUID(), null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
+
+        verify(parcelStatusHistoryRepository, times(4)).deleteByParcel_Id(parcelId);
+        verify(parcelRepository, times(4)).delete(parcel);
+    }
+
+    @Test
+    @DisplayName("calculateQuote rejects Standard or Express parcels exceeding 30.0 kg while allowing Merchant bulk quotes")
+    void calculateQuote_weightBoundsByTier_enforcedCleanly() {
+        ParcelQuoteRequest overweightCustomerQuote = ParcelQuoteRequest.builder()
+                .originZoneId(1)
+                .destinationZoneId(2)
+                .weightKg(new BigDecimal("30.50"))
+                .parcelSize(ParcelSize.LARGE)
+                .tier(QuoteTier.STANDARD)
+                .build();
+
+        assertThatThrownBy(() -> customerBookingService.calculateQuote(overweightCustomerQuote))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("cannot exceed 30.0 kg");
+
+        ParcelQuoteRequest nullWeightQuote = ParcelQuoteRequest.builder()
+                .originZoneId(1)
+                .destinationZoneId(2)
+                .weightKg(null)
+                .parcelSize(ParcelSize.LARGE)
+                .tier(QuoteTier.STANDARD)
+                .build();
+        when(pricingEngine.calculateQuote(nullWeightQuote)).thenReturn(mockQuote);
+        assertThat(customerBookingService.calculateQuote(nullWeightQuote)).isSameAs(mockQuote);
+
+        ParcelQuoteRequest merchantBulkQuote = ParcelQuoteRequest.builder()
+                .originZoneId(1)
+                .destinationZoneId(2)
+                .weightKg(new BigDecimal("50.00"))
+                .parcelSize(ParcelSize.LARGE)
+                .tier(QuoteTier.MERCHANT)
+                .build();
+        when(pricingEngine.calculateQuote(merchantBulkQuote)).thenReturn(mockQuote);
+        assertThat(customerBookingService.calculateQuote(merchantBulkQuote)).isSameAs(mockQuote);
+    }
+
+    @Test
+    @DisplayName("bookParcel rejects identical pickup and dropoff addresses in the same zone, but allows distinct addresses in the same zone")
+    void bookParcel_identicalSameZoneAddresses_throwsException() {
+        CustomerBookingRequest identicalSameZone = CustomerBookingRequest.builder()
+                .originZoneId(1)
+                .destinationZoneId(1)
+                .pickupAddress("No. 45, Galle Road, Colombo 03")
+                .dropoffAddress("  no. 45, galle road, colombo 03 ")
+                .recipientName("Kamal Perera")
+                .recipientPhone("0771234567")
+                .weightKg(new BigDecimal("2.00"))
+                .parcelSize(ParcelSize.SMALL)
+                .tier(QuoteTier.STANDARD)
+                .build();
+
+        assertThatThrownBy(() -> customerBookingService.bookParcel(identicalSameZone, senderUserId))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("cannot be identical to pickup address");
+
+        CustomerBookingRequest distinctSameZone = CustomerBookingRequest.builder()
+                .originZoneId(1)
+                .destinationZoneId(1)
+                .pickupAddress("No. 45, Galle Road, Colombo 03")
+                .dropoffAddress("No. 99, Duplication Road, Colombo 04")
+                .recipientName("Kamal Perera")
+                .recipientPhone("0771234567")
+                .weightKg(new BigDecimal("2.00"))
+                .parcelSize(ParcelSize.SMALL)
+                .tier(QuoteTier.STANDARD)
+                .build();
+
+        when(deliveryZoneRepository.findById(1)).thenReturn(Optional.of(originZone));
+        when(pricingEngine.calculateQuote(any(ParcelQuoteRequest.class))).thenReturn(mockQuote);
+        when(trackingNumberGenerator.generateUniqueTrackingNumber()).thenReturn("SD-20261207-SAME01");
+        when(parcelRepository.save(any(Parcel.class))).thenAnswer(inv -> {
+            Parcel p = inv.getArgument(0);
+            p.setId(UUID.randomUUID());
+            return p;
+        });
+
+        BookingResponse resp = customerBookingService.bookParcel(distinctSameZone, senderUserId);
+        assertThat(resp.getTrackingNumber()).isEqualTo("SD-20261207-SAME01");
     }
 }
 

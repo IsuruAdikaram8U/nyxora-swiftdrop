@@ -1,9 +1,17 @@
+
+
+
 server:
   port: ${PARCEL_SERVICE_PORT:8082}
 
 spring:
   application:
     name: parcel-service
+
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 10MB
 
   datasource:
     url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5433}/parcel_db

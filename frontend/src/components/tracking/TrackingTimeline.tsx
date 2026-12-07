@@ -52,7 +52,6 @@ export default function TrackingTimeline({
         <h2 id="tracking-timeline-heading" className="text-sm font-bold text-slate-900">
           Delivery timeline
         </h2>
-        <p className="mt-0.5 text-xs text-slate-500">Chronological parcel status updates</p>
       </div>
 
       <ol className="space-y-0">

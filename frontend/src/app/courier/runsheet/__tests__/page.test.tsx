@@ -5,6 +5,10 @@ import CourierRunsheetPage from '@/app/courier/runsheet/page';
 import { getCourierRunsheet } from '@/services/courierService';
 import type { CourierRunsheetResponse } from '@/types/courier';
 
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(),
+}));
+
 vi.mock('@/components/layout/AppShell', () => ({
   default: ({ children }: { children: React.ReactNode }) => <div data-testid="app-shell">{children}</div>,
 }));
@@ -128,6 +132,7 @@ const sampleRunsheet: CourierRunsheetResponse = {
 describe('CourierRunsheetPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.sessionStorage.clear();
     mockedGetCourierRunsheet.mockResolvedValue(sampleRunsheet);
   });
 
