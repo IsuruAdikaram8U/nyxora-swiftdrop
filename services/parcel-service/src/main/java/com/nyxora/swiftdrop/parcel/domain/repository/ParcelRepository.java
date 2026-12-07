@@ -33,6 +33,30 @@ public interface ParcelRepository extends JpaRepository<Parcel, UUID> {
     /** Returns paginated parcels booked by a customer filtered by status. */
     Page<Parcel> findBySenderUserIdAndCurrentStatus(UUID senderUserId, ParcelStatus currentStatus, Pageable pageable);
 
+    /**
+     * Searches a customer's parcels across tracking number, recipient name, dropoff address,
+     * and origin/destination zone names (case-insensitive), with optional status filtering.
+     */
+    @Query("""
+            SELECT p FROM Parcel p
+            LEFT JOIN p.originZone oz
+            LEFT JOIN p.destinationZone dz
+            WHERE p.senderUserId = :senderUserId
+              AND (:status IS NULL OR p.currentStatus = :status)
+              AND (
+                   LOWER(p.trackingNumber) LIKE LOWER(CONCAT('%', :search, '%'))
+                OR LOWER(p.recipientName)  LIKE LOWER(CONCAT('%', :search, '%'))
+                OR LOWER(p.dropoffAddress) LIKE LOWER(CONCAT('%', :search, '%'))
+                OR LOWER(oz.zoneName)      LIKE LOWER(CONCAT('%', :search, '%'))
+                OR LOWER(dz.zoneName)      LIKE LOWER(CONCAT('%', :search, '%'))
+              )
+            """)
+    Page<Parcel> searchCustomerOrders(
+            @Param("senderUserId") UUID senderUserId,
+            @Param("status") ParcelStatus status,
+            @Param("search") String search,
+            Pageable pageable);
+
     /** Returns all parcels booked under a merchant account. */
     List<Parcel> findByMerchantId(UUID merchantId);
 

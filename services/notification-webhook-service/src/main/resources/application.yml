@@ -30,9 +30,9 @@ spring:
     properties:
       mail:
         smtp:
-          auth: false
+          auth: ${SPRING_MAIL_SMTP_AUTH:false}
           starttls:
-            enable: false
+            enable: ${SPRING_MAIL_SMTP_STARTTLS:false}
 
 app:
   services:
@@ -45,8 +45,14 @@ app:
     gateway-shared-secret: ${GATEWAY_SHARED_SECRET:dev-gateway-shared-secret-change-me}
   notification:
     from-email: ${NOTIFICATION_FROM_EMAIL:no-reply@swiftdrop.lk}
+    tracking-base-url: ${APP_NOTIFICATION_TRACKING_BASE_URL:http://localhost:3000/track/}
     sms:
+      provider: ${SMS_PROVIDER:mock}
       mock-enabled: ${NOTIFICATION_SMS_MOCK_ENABLED:true}
+      textlk:
+        api-url: ${TEXTLK_API_URL:https://app.text.lk/api/v3/sms/send}
+        api-token: ${TEXTLK_API_TOKEN:}
+        sender-id: ${TEXTLK_SENDER_ID:TextLKDemo}
   rabbitmq:
     exchange: swiftdrop.events.topic
     notification-queue: notification.parcel.events

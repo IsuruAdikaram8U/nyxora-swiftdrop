@@ -29,6 +29,7 @@ export default function CustomerHistoryPage() {
     loading,
     error,
     receiptLoadingMap,
+    cancellingOrderId,
     selectedOrder,
     setPage,
     setPageSize,
@@ -38,6 +39,7 @@ export default function CustomerHistoryPage() {
     refetchOrders,
     copyTrackingNumber,
     downloadReceipt,
+    cancelOrder,
     openOrderDetail,
     closeOrderDetail,
   } = useCustomerOrders();
@@ -129,6 +131,10 @@ export default function CustomerHistoryPage() {
           onDownloadReceipt={downloadReceipt}
           isDownloadingReceipt={
             !!selectedOrder && !!receiptLoadingMap[selectedOrder.parcelId]
+          }
+          onCancelOrder={cancelOrder}
+          isCancellingOrder={
+            !!selectedOrder && cancellingOrderId === selectedOrder.parcelId
           }
         />
       </div>
