@@ -56,12 +56,26 @@ public class ParcelTrackingTool {
             @ToolParam(description = "The SwiftDrop tracking number (e.g. SD-20261107-7K9P2X or SWIFT-100234)")
             String trackingNumber) {
 
-        // Identity isolation: Obtain caller identity strictly from trusted security context.
+        // Identity isolation & Customer-only authorization:
+        // Obtain caller identity strictly from trusted security context (gateway headers / verified JWT).
         UserIdentity caller = UserContextHolder.getContext();
-        if (caller != null) {
-            log.info("Parcel tracking requested by trusted identity: userId={}, role={}",
-                    caller.userId(), caller.role());
+        if (caller == null || caller.userId() == null || caller.userId().isBlank()) {
+            log.warn("Unauthenticated parcel tracking attempt via AI Assistant");
+            return ParcelTrackingResult.unauthorized(
+                    "Authentication is required to track parcels through the AI Assistant."
+            );
         }
+
+        if (!caller.hasRole("ROLE_CUSTOMER")) {
+            log.warn("Forbidden parcel tracking attempt by userId={} with non-customer role={}",
+                    caller.userId(), caller.role());
+            return ParcelTrackingResult.unauthorized(
+                    "Only authenticated customers (ROLE_CUSTOMER) are authorized to track parcels via the AI Assistant."
+            );
+        }
+
+        log.info("Parcel tracking requested by trusted customer identity: userId={}, role={}",
+                caller.userId(), caller.role());
 
         if (trackingNumber == null || trackingNumber.trim().isBlank()) {
             return ParcelTrackingResult.invalidInput("Tracking number must not be empty.");
@@ -76,7 +90,7 @@ public class ParcelTrackingTool {
                     "Invalid tracking number format. Format must be SD-YYYYMMDD-XXXXXX or SWIFT-XXXX.");
         }
 
-        // Live downstream parcel service integration
+        // Live downstream parcel service integration (public tracking endpoint; ownership is not enforced upstream)
         if (parcelServiceClient == null) {
             return ParcelTrackingResult.unavailable(
                     "Parcel tracking is temporarily unavailable right now. Please try again in a moment."
