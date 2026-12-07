@@ -217,7 +217,7 @@ function CourierRunsheetContent({ initialUrlTab }: { initialUrlTab: RunsheetTab 
       case 'RETURNED_TO_SENDER':
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-300 whitespace-nowrap shrink-0">
-            <ShieldAlert className="w-3 h-3 shrink-0" /> Returned to Sender
+            <ShieldAlert className="w-3 h-3 shrink-0" /> Returning to Sender
           </span>
         );
       default:
