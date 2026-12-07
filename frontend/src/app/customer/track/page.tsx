@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -13,6 +13,8 @@ import AppShell from '@/components/layout/AppShell';
 import TrackingMilestoneStepper from '@/components/tracking/TrackingMilestoneStepper';
 import TrackingTimeline from '@/components/tracking/TrackingTimeline';
 import Spinner from '@/components/ui/Spinner';
+import { useToast } from '@/components/layout/ToastContext';
+import { getTrackingNumberError } from '@/constants/booking';
 import { useParcelTracking } from '@/hooks/useParcelTracking';
 import { useParcelWebSocket } from '@/lib/websocket';
 import type { ParcelTrackingResponse, ParcelTrackingUpdate } from '@/types/tracking';
@@ -30,42 +32,43 @@ function CustomerTrackViewer({
     error,
     refetchTracking,
   } = useParcelTracking(activeCode);
-  const [tracking, setTracking] = useState<ParcelTrackingResponse | null>(null);
-
-  useEffect(() => {
-    setTracking(initialTracking);
-  }, [initialTracking]);
+  const [liveUpdates, setLiveUpdates] = useState<ParcelTrackingUpdate[]>([]);
 
   const handleLiveUpdate = useCallback((update: ParcelTrackingUpdate) => {
-    setTracking((current) => {
-      if (!current || update.trackingNumber !== current.trackingNumber) {
-        return current;
+    setLiveUpdates((prev) => [...prev, update]);
+  }, []);
+
+  useParcelWebSocket(activeCode, handleLiveUpdate);
+
+  const tracking = useMemo<ParcelTrackingResponse | null>(() => {
+    if (!initialTracking) return null;
+    return liveUpdates.reduce<ParcelTrackingResponse>((acc, update) => {
+      if (update.trackingNumber !== acc.trackingNumber) {
+        return acc;
       }
-      const alreadyRecorded = current.timeline.some(
+      const alreadyRecorded = acc.timeline.some(
         (entry) =>
           entry.status === update.currentStatus &&
           entry.timestamp === update.timestamp
       );
       return {
-        ...current,
+        ...acc,
         currentStatus: update.currentStatus,
         maskedRecipientName:
-          update.recipientNameMasked || current.maskedRecipientName,
+          update.recipientNameMasked || acc.maskedRecipientName,
         timeline: alreadyRecorded
-          ? current.timeline
+          ? acc.timeline
           : [
-            ...current.timeline,
-            {
-              status: update.currentStatus,
-              timestamp: update.timestamp,
-              deliveryNote: update.deliveryNote,
-            },
-          ],
+              ...acc.timeline,
+              {
+                status: update.currentStatus,
+                timestamp: update.timestamp,
+                deliveryNote: update.deliveryNote,
+              },
+            ],
       };
-    });
-  }, []);
-
-  useParcelWebSocket(activeCode, handleLiveUpdate);
+    }, initialTracking);
+  }, [initialTracking, liveUpdates]);
 
   if (loading) {
     return (
@@ -160,22 +163,20 @@ function CustomerTrackViewer({
 function CustomerTrackContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const initialCode = (searchParams.get('code') ?? '').trim().toUpperCase();
+  const toast = useToast();
+  const paramCode = (searchParams.get('code') ?? '').trim().toUpperCase();
 
-  const [inputCode, setInputCode] = useState<string>(initialCode);
-  const [activeCode, setActiveCode] = useState<string>(initialCode);
+  const [draftInput, setDraftInput] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const paramCode = (searchParams.get('code') ?? '').trim().toUpperCase();
-    setInputCode(paramCode);
-    setActiveCode(paramCode);
-  }, [searchParams]);
+  const inputCode = draftInput !== null ? draftInput : paramCode;
+  const activeCode = paramCode;
 
   const selectTrackingCode = useCallback(
     (code: string) => {
       const normalized = code.trim().toUpperCase();
-      setInputCode(normalized);
-      setActiveCode(normalized);
+      setDraftInput(null);
+      setSearchError(null);
       if (normalized) {
         router.replace(`/customer/track?code=${encodeURIComponent(normalized)}`);
       } else {
@@ -187,8 +188,14 @@ function CustomerTrackContent() {
 
   const handleSearchSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!inputCode.trim()) return;
-    selectTrackingCode(inputCode);
+    const normalized = inputCode.trim().toUpperCase();
+    const validationError = getTrackingNumberError(normalized);
+    if (validationError) {
+      setSearchError(validationError);
+      toast.error(validationError);
+      return;
+    }
+    selectTrackingCode(normalized);
   };
 
   return (
@@ -219,31 +226,45 @@ function CustomerTrackContent() {
         <form
           onSubmit={handleSearchSubmit}
           className="flex flex-col sm:flex-row gap-3"
+          noValidate
         >
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={inputCode}
-              onChange={(e) => setInputCode(e.target.value)}
+              onChange={(e) => {
+                setDraftInput(e.target.value);
+                if (searchError) setSearchError(null);
+              }}
               placeholder="Enter tracking number (e.g. SD-20261109-AA6YTF)..."
-              className="w-full pl-10 pr-4 py-2.5 text-sm font-mono uppercase bg-white border border-slate-200 rounded-xl text-slate-900 placeholder:normal-case placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+              aria-invalid={Boolean(searchError)}
+              className={`w-full pl-10 pr-4 py-2.5 text-sm font-mono uppercase bg-white border rounded-xl text-slate-900 placeholder:normal-case placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-all ${
+                searchError
+                  ? 'border-rose-300 bg-rose-50/20 focus:ring-rose-500/20 focus:border-rose-500'
+                  : 'border-slate-200 focus:ring-blue-500/20 focus:border-blue-500'
+              }`}
             />
           </div>
           <button
             type="submit"
-            disabled={!inputCode.trim()}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 text-white text-xs sm:text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 text-white text-xs sm:text-sm font-semibold hover:bg-blue-700 transition-colors cursor-pointer shrink-0"
           >
             <Search className="w-4 h-4" />
             <span>Track Shipment</span>
           </button>
         </form>
+        {searchError && (
+          <p role="alert" className="mt-2 text-xs font-medium text-rose-600">
+            {searchError}
+          </p>
+        )}
       </section>
 
       {/* Tracking Result or Prompt */}
       {activeCode ? (
         <CustomerTrackViewer
+          key={activeCode}
           activeCode={activeCode}
           onSelectCode={selectTrackingCode}
         />

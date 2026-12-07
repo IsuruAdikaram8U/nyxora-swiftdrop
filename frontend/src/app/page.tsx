@@ -13,11 +13,14 @@ import {
   Truck,
 } from 'lucide-react';
 import { useUserSession } from '@/lib/auth';
+import { useToast } from '@/components/layout/ToastContext';
+import { getTrackingNumberError } from '@/constants/booking';
 import AiDeliveryAssistantWidget from '@/components/AiDeliveryAssistantWidget';
 
 export default function HomePage() {
   const user = useUserSession();
   const router = useRouter();
+  const toast = useToast();
   const [trackingNumber, setTrackingNumber] = React.useState('');
   const [trackingError, setTrackingError] = React.useState<string | null>(null);
 
@@ -38,9 +41,11 @@ export default function HomePage() {
   const handleTrackingSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const normalizedTrackingNumber = trackingNumber.trim().toUpperCase();
+    const validationError = getTrackingNumberError(normalizedTrackingNumber);
 
-    if (!normalizedTrackingNumber) {
-      setTrackingError('Please enter a tracking number to check your parcel.');
+    if (validationError) {
+      setTrackingError(validationError);
+      toast.error(validationError);
       return;
     }
 

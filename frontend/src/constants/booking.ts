@@ -1,7 +1,86 @@
 import { BookingFormData, DeliveryTier, ParcelSize } from '@/types/booking';
 
-// Sri Lankan Phone Number regex: accepts 07XXXXXXXX or +947XXXXXXXX or 0XXXXXXXXX (matches backend regex ^(\+94|0)[0-9]{9}$)
-export const SRI_LANKAN_PHONE_REGEX = /^(?:\+94|0)[0-9]{9}$/;
+// Sri Lankan Phone Number regex: accepts 07XXXXXXXX, +947XXXXXXXX, or valid SL area codes (matches backend ^(\+94|0)[1-9][0-9]{8}$)
+export const SRI_LANKAN_PHONE_REGEX = /^(?:\+94|0)[1-9][0-9]{8}$/;
+
+// Person name: 2-150 chars, must include at least one letter, allows spaces, periods, apostrophes, and hyphens
+export const PERSON_NAME_REGEX = /^(?=.*[A-Za-z])[A-Za-z\s.'-]{2,150}$/;
+
+// Standard email validation regex
+export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+// SwiftDrop linear tracking number format: SD-YYYYMMDD-XXXXXX
+export const TRACKING_NUMBER_REGEX = /^SD-\d{8}-[A-Z0-9]{6}$/;
+
+export const MIN_NAME_LENGTH = 2;
+export const MAX_NAME_LENGTH = 150;
+export const MIN_ADDRESS_LENGTH = 5;
+export const MAX_ADDRESS_LENGTH = 500;
+export const MAX_EMAIL_LENGTH = 255;
+export const MIN_WEIGHT_KG = 0.1;
+export const MAX_WEIGHT_KG = 30.0;
+
+export function getSriLankanPhoneError(raw: string, fieldLabel = 'Phone number'): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return `${fieldLabel} is required.`;
+  }
+  if (!/^\+?[0-9]+$/.test(trimmed)) {
+    return 'Use digits only (and optional leading +94) without spaces, dashes, or letters.';
+  }
+  if (trimmed.startsWith('+94') && trimmed.length !== 12) {
+    return 'Use +94 followed by 9 digits (e.g. +94771234567).';
+  }
+  if (trimmed.startsWith('0') && trimmed.length !== 10) {
+    return 'Must be 10 digits starting with 0 (e.g. 0771234567).';
+  }
+  if (!SRI_LANKAN_PHONE_REGEX.test(trimmed)) {
+    return 'Enter a valid Sri Lankan number (e.g. 0771234567 or +94771234567).';
+  }
+  return undefined;
+}
+
+export function getPersonNameError(raw: string, fieldLabel = 'Full name'): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return `${fieldLabel} is required.`;
+  }
+  if (trimmed.length < MIN_NAME_LENGTH) {
+    return `${fieldLabel} must be at least ${MIN_NAME_LENGTH} characters.`;
+  }
+  if (trimmed.length > MAX_NAME_LENGTH) {
+    return `${fieldLabel} cannot exceed ${MAX_NAME_LENGTH} characters.`;
+  }
+  if (!PERSON_NAME_REGEX.test(trimmed)) {
+    return `${fieldLabel} must contain valid letters (numbers-only or special symbols are not allowed).`;
+  }
+  return undefined;
+}
+
+export function getAddressError(raw: string, fieldLabel = 'Address'): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return `${fieldLabel} is required.`;
+  }
+  if (trimmed.length < MIN_ADDRESS_LENGTH) {
+    return `${fieldLabel} must be at least ${MIN_ADDRESS_LENGTH} characters.`;
+  }
+  if (trimmed.length > MAX_ADDRESS_LENGTH) {
+    return `${fieldLabel} cannot exceed ${MAX_ADDRESS_LENGTH} characters.`;
+  }
+  return undefined;
+}
+
+export function getTrackingNumberError(raw: string): string | undefined {
+  const normalized = raw.trim().toUpperCase();
+  if (!normalized) {
+    return 'Please enter a SwiftDrop tracking number to continue.';
+  }
+  if (!TRACKING_NUMBER_REGEX.test(normalized)) {
+    return 'Invalid tracking number format. Expected SD-YYYYMMDD-XXXXXX (e.g. SD-20261109-AA6YTF).';
+  }
+  return undefined;
+}
 
 export const INITIAL_FORM_DATA: BookingFormData = {
   senderName: '',

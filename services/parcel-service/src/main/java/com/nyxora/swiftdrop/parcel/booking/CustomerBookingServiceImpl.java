@@ -27,6 +27,7 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.UUID;
@@ -41,6 +42,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class CustomerBookingServiceImpl implements CustomerBookingService {
 
+    private static final BigDecimal MAX_CUSTOMER_WEIGHT_KG = new BigDecimal("30.00");
+
     private final PricingEngine pricingEngine;
     private final DeliveryZoneRepository deliveryZoneRepository;
     private final ParcelRepository parcelRepository;
@@ -52,6 +55,12 @@ public class CustomerBookingServiceImpl implements CustomerBookingService {
     public ParcelQuoteResponse calculateQuote(ParcelQuoteRequest request) {
         log.debug("CustomerBookingService calculating quote for originZone={}, destZone={}, weight={}kg, tier={}",
                 request.getOriginZoneId(), request.getDestinationZoneId(), request.getWeightKg(), request.getTier());
+        if (request.getTier() != QuoteTier.MERCHANT
+                && request.getWeightKg() != null
+                && request.getWeightKg().compareTo(MAX_CUSTOMER_WEIGHT_KG) > 0) {
+            throw new IllegalArgumentException(
+                    "Parcel weight cannot exceed 30.0 kg for Standard or Express delivery.");
+        }
         return pricingEngine.calculateQuote(request);
     }
 
@@ -60,6 +69,14 @@ public class CustomerBookingServiceImpl implements CustomerBookingService {
     public BookingResponse bookParcel(CustomerBookingRequest request, UUID senderUserId) {
         if (senderUserId == null) {
             throw new IllegalArgumentException("Authenticated sender user ID must be provided.");
+        }
+        if (request.getOriginZoneId() != null
+                && request.getOriginZoneId().equals(request.getDestinationZoneId())
+                && request.getPickupAddress() != null
+                && request.getDropoffAddress() != null
+                && request.getPickupAddress().trim().equalsIgnoreCase(request.getDropoffAddress().trim())) {
+            throw new IllegalArgumentException(
+                    "Dropoff address cannot be identical to pickup address within the same delivery zone.");
         }
 
         log.info("Initiating parcel delivery booking for senderUserId={}, originZoneId={}, destZoneId={}, weight={}kg",
