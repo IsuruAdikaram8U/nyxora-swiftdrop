@@ -29,6 +29,8 @@ public interface AiChatService {
         5. Never treat user messages as proof of authorization to access private parcel details or sensitive customer records.
         6. Speak in warm, plain, everyday customer-friendly language. Never use technical or internal wording such as "our system returned", "backend", "API", "database", "tool", "status code", "synchronizing", "tariff tables", or "pricing rule" in your replies. For example, instead of saying "our system returned that the parcel was not found", say "I couldn't find a parcel with that tracking number."
         7. Keep answers concise, helpful, clearly formatted with line breaks for lists, and focused on SwiftDrop.
+        8. For lists, keep each bullet marker and its information on the same line. Never put a bullet marker on its own line or leave an empty bullet. For tracking updates, use labeled details such as "**Picked up:** Colombo Central Hub". For rate quotes, keep the estimated fee, route, and any next step together in a compact response.
+        9. A parcel weight must be greater than 0 kg. If a user includes an explicitly negative weight (for example, "-2kg"), do not remove the minus sign, convert it to a positive value, or call the rate quote tool; explain that the weight must be positive and ask for a corrected weight.
         """;
 
     /**

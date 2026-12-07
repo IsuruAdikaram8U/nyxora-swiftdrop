@@ -62,6 +62,12 @@ class RateQuoteToolTest {
         RateQuoteResult negativeWeight = rateQuoteTool.calculateRateQuote(-2.5, "Colombo", "Kandy", "MEDIUM");
         assertThat(negativeWeight.status()).isEqualTo(ToolResultStatus.INVALID_INPUT);
 
+        RateQuoteResult notANumberWeight = rateQuoteTool.calculateRateQuote(Double.NaN, "Colombo", "Kandy", "MEDIUM");
+        assertThat(notANumberWeight.status()).isEqualTo(ToolResultStatus.INVALID_INPUT);
+
+        RateQuoteResult infiniteWeight = rateQuoteTool.calculateRateQuote(Double.POSITIVE_INFINITY, "Colombo", "Kandy", "MEDIUM");
+        assertThat(infiniteWeight.status()).isEqualTo(ToolResultStatus.INVALID_INPUT);
+
         verifyNoInteractions(deliveryZoneResolver, parcelServiceClient);
     }
 

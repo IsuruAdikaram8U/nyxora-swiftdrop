@@ -74,7 +74,7 @@ public class RateQuoteTool {
                 PiiMaskingUtil.maskAddress(destinationCity), parcelSize, tier);
 
         // 1. Validate parcel weight
-        if (parcelWeight == null || parcelWeight <= 0) {
+        if (parcelWeight == null || !Double.isFinite(parcelWeight) || parcelWeight <= 0) {
             return RateQuoteResult.invalidInput("Parcel weight must be a positive number greater than 0 kg.");
         }
 

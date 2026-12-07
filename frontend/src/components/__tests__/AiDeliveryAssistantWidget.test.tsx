@@ -78,6 +78,28 @@ describe('AiDeliveryAssistantWidget', () => {
     });
   });
 
+  it('renders standalone bullet markers together with their following details', async () => {
+    mockedSendAssistantMessage.mockResolvedValueOnce({
+      reply:
+        'Here is a quick look at its journey:\n\n•\n\n**Picked up:** Colombo Central Hub\n\n•\n\n**Destination:** Anuradhapura District Hub',
+      conversationId: 'conversation-journey',
+    });
+
+    render(<AiDeliveryAssistantWidget />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open delivery assistant' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message for delivery assistant' }), {
+      target: { value: 'Track my parcel' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+
+    const pickedUpLabel = await screen.findByText('Picked up:');
+    expect(pickedUpLabel.closest('li')).toHaveTextContent('Colombo Central Hub');
+    expect(screen.getByText('Destination:').closest('li')).toHaveTextContent(
+      'Anuradhapura District Hub'
+    );
+    expect(screen.queryByText('•')).not.toBeInTheDocument();
+  });
+
   it('shows loading and supports retry after an error', async () => {
     let resolveRequest!: (value: { reply: string; conversationId: string }) => void;
     mockedSendAssistantMessage.mockReturnValueOnce(

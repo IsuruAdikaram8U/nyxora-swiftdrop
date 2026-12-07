@@ -21,7 +21,9 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class AiChatServiceImplTest {
@@ -113,6 +115,16 @@ class AiChatServiceImplTest {
 
         String reply = aiChatService.chat("Hello!");
         assertThat(reply).isEqualTo("Hello there!");
+    }
+
+    @Test
+    @DisplayName("Should reject an explicitly negative parcel weight without asking the model for a quote")
+    void shouldRejectNegativeWeightBeforeCallingModel() {
+        clearInvocations(chatModel);
+        String reply = aiChatService.chat("How much to send -2kg from Colombo to Badulla?");
+
+        assertThat(reply).contains("greater than 0 kg");
+        verifyNoInteractions(chatModel);
     }
 
     @Test

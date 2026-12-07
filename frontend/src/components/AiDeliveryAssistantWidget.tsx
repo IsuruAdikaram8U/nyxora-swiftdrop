@@ -56,6 +56,7 @@ function renderFormattedMessage(content: string): ReactNode[] {
   const lines = normalized.split(/\r?\n/);
   const blocks: ReactNode[] = [];
   let listItems: string[] = [];
+  let pendingBullet = false;
 
   const flushList = (keyPrefix: string) => {
     if (listItems.length === 0) return;
@@ -72,11 +73,21 @@ function renderFormattedMessage(content: string): ReactNode[] {
   lines.forEach((rawLine, index) => {
     const line = rawLine.trim();
     if (!line) {
+      if (pendingBullet) return;
       flushList(`line-${index}`);
       return;
     }
-    if (/^[-*]\s+/.test(line)) {
-      listItems.push(line.replace(/^[-*]\s+/, ''));
+    if (/^[•·]\s*$/.test(line)) {
+      pendingBullet = true;
+      return;
+    }
+    if (pendingBullet) {
+      listItems.push(line.replace(/^[-*•·]\s*/, ''));
+      pendingBullet = false;
+      return;
+    }
+    if (/^[-*•·]\s+/.test(line)) {
+      listItems.push(line.replace(/^[-*•·]\s+/, ''));
       return;
     }
     flushList(`line-${index}`);
