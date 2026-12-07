@@ -3,6 +3,7 @@ package com.nyxora.swiftdrop.parcel.websocket.listener;
 import com.nyxora.swiftdrop.parcel.domain.enums.ParcelStatus;
 import com.nyxora.swiftdrop.parcel.websocket.broadcaster.ParcelWebSocketBroadcaster;
 import com.nyxora.swiftdrop.parcel.websocket.dto.ParcelTrackingUpdateDTO;
+import com.nyxora.swiftdrop.parcel.websocket.dto.PortalParcelUpdateDTO;
 import com.nyxora.swiftdrop.parcel.websocket.event.ParcelStatusChangedLocalEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -18,7 +19,10 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -127,6 +131,60 @@ class ParcelStatusEventListenerTest {
         assertEquals("A*", listener.maskRecipientName("Al"));
         assertEquals("A***e", listener.maskRecipientName("Alice"));
         assertEquals("K***l S***a", listener.maskRecipientName("Kamal Silva"));
+    }
+
+    @Test
+    @DisplayName("Should broadcast portal signal with courier/merchant IDs and custom eventType")
+    void shouldBroadcastPortalSignalWithRoleIdsAndCustomEventType() {
+        UUID parcelId = UUID.randomUUID();
+        UUID courierId = UUID.randomUUID();
+        UUID merchantId = UUID.randomUUID();
+        ParcelStatusChangedLocalEvent event = ParcelStatusChangedLocalEvent.builder()
+                .parcelId(parcelId)
+                .trackingNumber("SWIFT-PORTAL-EVT-01")
+                .previousStatus(ParcelStatus.CREATED)
+                .newStatus(ParcelStatus.ASSIGNED)
+                .currentZone("Colombo Central Hub")
+                .recipientName("Nimal Silva")
+                .timestamp(Instant.now())
+                .assignedCourierId(courierId)
+                .merchantId(merchantId)
+                .eventType("PARCEL_ASSIGNED")
+                .build();
+
+        listener.onParcelStatusChanged(event);
+
+        ArgumentCaptor<PortalParcelUpdateDTO> portalCaptor = ArgumentCaptor.forClass(PortalParcelUpdateDTO.class);
+        verify(broadcaster).broadcastPortalUpdate(portalCaptor.capture(), eq(courierId), eq(merchantId));
+
+        PortalParcelUpdateDTO captured = portalCaptor.getValue();
+        assertEquals("PARCEL_ASSIGNED", captured.getEventType());
+        assertEquals(parcelId, captured.getParcelId());
+        assertEquals("SWIFT-PORTAL-EVT-01", captured.getTrackingNumber());
+        assertEquals("CREATED", captured.getPreviousStatus());
+        assertEquals("ASSIGNED", captured.getCurrentStatus());
+        assertEquals("Colombo Central Hub", captured.getCurrentZone());
+        assertNotNull(captured.getTimestamp());
+    }
+
+    @Test
+    @DisplayName("Should default eventType to PARCEL_STATUS_UPDATED when blank and handle null statuses")
+    void shouldDefaultEventTypeWhenBlankAndHandleNullStatuses() {
+        ParcelStatusChangedLocalEvent event = ParcelStatusChangedLocalEvent.builder()
+                .trackingNumber("SWIFT-PORTAL-EVT-02")
+                .previousStatus(null)
+                .newStatus(null)
+                .eventType("   ")
+                .build();
+
+        listener.onParcelStatusChanged(event);
+
+        ArgumentCaptor<PortalParcelUpdateDTO> portalCaptor = ArgumentCaptor.forClass(PortalParcelUpdateDTO.class);
+        verify(broadcaster).broadcastPortalUpdate(portalCaptor.capture(), isNull(), isNull());
+
+        assertEquals("PARCEL_STATUS_UPDATED", portalCaptor.getValue().getEventType());
+        assertNull(portalCaptor.getValue().getPreviousStatus());
+        assertNull(portalCaptor.getValue().getCurrentStatus());
     }
 }
 

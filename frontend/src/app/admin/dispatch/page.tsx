@@ -7,6 +7,9 @@ import Button from '@/components/ui/Button';
 import Badge from '@/components/ui/Badge';
 import Spinner from '@/components/ui/Spinner';
 import { useToast } from '@/components/layout/ToastContext';
+import LiveConnectionBadge from '@/components/tracking/LiveConnectionBadge';
+import { useStompTopic } from '@/lib/websocket';
+import type { PortalParcelUpdate } from '@/types/tracking';
 import {
   Truck,
   Package,
@@ -191,6 +194,20 @@ export default function AdminDispatchBoardPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- this effect synchronizes remote dispatch data into the page state.
     void fetchDispatchData();
   }, [fetchDispatchData]);
+
+  const handleLiveDispatchUpdate = useCallback(
+    (update: PortalParcelUpdate) => {
+      void fetchDispatchData(true);
+      if (update.eventType === 'PARCEL_CREATED' && update.trackingNumber) {
+        toast.info(`New parcel ready for dispatch: ${update.trackingNumber}`);
+      } else if (update.eventType === 'PARCEL_CANCELLED' && update.trackingNumber) {
+        toast.info(`Parcel booking cancelled: ${update.trackingNumber}`);
+      }
+    },
+    [fetchDispatchData, toast]
+  );
+
+  const liveConnectionStatus = useStompTopic('/topic/admin/parcels', handleLiveDispatchUpdate);
 
   // Short, bounded background re-fetch to reconcile with auth-service after RabbitMQ processing
   const startBackgroundReconciliation = useCallback(
@@ -414,7 +431,8 @@ export default function AdminDispatchBoardPage() {
               </p>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <LiveConnectionBadge status={liveConnectionStatus} />
               <Button
                 variant="secondary"
                 size="sm"
