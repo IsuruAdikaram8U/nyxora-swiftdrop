@@ -52,7 +52,7 @@ function formatStatusLabel(status: ParcelStatus): string {
     case 'FAILED':
       return 'Attempt Failed';
     case 'RETURNED_TO_SENDER':
-      return 'Returned to Sender';
+      return 'Returning to Sender';
     default:
       return status;
   }
@@ -271,7 +271,7 @@ function CourierDeliverPageContent() {
     { status: isFailed ? 'FAILED' : 'OUT_FOR_DELIVERY', label: isFailed ? 'Attempt Failed' : 'Out for Delivery' },
     {
       status: isReturned || isMaxFailed ? 'RETURNED_TO_SENDER' : 'DELIVERED',
-      label: isReturned || isMaxFailed ? 'Returned' : 'Delivered',
+      label: isReturned || isMaxFailed ? 'Returning' : 'Delivered',
     },
   ];
 
@@ -691,8 +691,8 @@ function CourierDeliverPageContent() {
                     </p>
                     <p className="text-rose-800 leading-relaxed">
                       No further delivery re-attempts are permitted under SwiftDrop logistics policy.
-                      Hand over the parcel at the destination hub and confirm{' '}
-                      <strong>Return to Sender</strong>.
+                      Hand over the parcel at the destination hub to mark it as{' '}
+                      <strong>Returning to Sender</strong>.
                     </p>
                   </div>
                 </div>
@@ -702,7 +702,7 @@ function CourierDeliverPageContent() {
                   onClick={() =>
                     handleTransition(
                       'RETURNED_TO_SENDER',
-                      'Maximum failed attempts (3/3) reached; parcel returned to hub for sender return'
+                      'Maximum failed attempts (3/3) reached; parcel handed over at destination hub to be sent back to sender'
                     )
                   }
                   disabled={updating}
@@ -713,7 +713,7 @@ function CourierDeliverPageContent() {
                   ) : (
                     <ShieldAlert className="w-4 h-4" />
                   )}
-                  Confirm Return to Sender
+                  Mark Returning to Sender
                 </button>
               </>
             )}
@@ -931,7 +931,7 @@ function CourierDeliverPageContent() {
                       <p>
                         This will be the 3rd and final failed attempt. Under SwiftDrop logistics
                         policy, no further re-attempts will be allowed and this parcel must be
-                        marked as <strong>Returned to Sender</strong>.
+                        marked as <strong>Returning to Sender</strong>.
                       </p>
                     </div>
                   </div>
@@ -976,9 +976,10 @@ function CourierDeliverPageContent() {
         {parcel.currentStatus === 'RETURNED_TO_SENDER' && (
           <div className="bg-slate-100 border border-slate-300 rounded-2xl p-5 sm:p-6 text-center space-y-3">
             <ShieldAlert className="w-12 h-12 text-rose-600 mx-auto" />
-            <h3 className="font-bold text-slate-900 text-lg">Returned to Sender</h3>
+            <h3 className="font-bold text-slate-900 text-lg">Returning to Sender</h3>
             <p className="text-xs text-slate-600">
-              Maximum retry limit exceeded (3 attempts). Parcel returned to hub for sender return.
+              Maximum delivery attempts reached (3/3). Parcel has been handed over at the hub to be
+              sent back to the sender.
             </p>
             {parcel.lastFailureReason && (
               <div className="bg-white border border-rose-200 rounded-xl p-3 text-left text-xs space-y-1 max-w-md mx-auto">

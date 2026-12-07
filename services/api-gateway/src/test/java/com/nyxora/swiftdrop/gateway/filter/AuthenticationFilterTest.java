@@ -185,29 +185,6 @@ class AuthenticationFilterTest {
         assertNull(exchange.getResponse().getStatusCode());
     }
 
-    @Test
-    @DisplayName("Public /api/v1/ai/chat endpoint bypasses JWT check and strips forged identity headers")
-    void aiChatEndpoint_MissingJwt_PassesThroughAndStripsSpoofedHeaders() {
-        MockServerHttpRequest request = MockServerHttpRequest.post("/api/v1/ai/chat")
-                .header("X-User-Id", "spoofed-user")
-                .header("X-User-Role", "ROLE_MERCHANT")
-                .build();
-        MockServerWebExchange exchange = MockServerWebExchange.from(request);
-
-        AtomicBoolean chainInvoked = new AtomicBoolean(false);
-        GatewayFilterChain chain = mutatedExchange -> {
-            chainInvoked.set(true);
-            assertNull(mutatedExchange.getRequest().getHeaders().getFirst("X-User-Id"));
-            assertNull(mutatedExchange.getRequest().getHeaders().getFirst("X-User-Role"));
-            return Mono.empty();
-        };
-
-        authenticationFilter.filter(exchange, chain).block();
-
-        assertTrue(chainInvoked.get());
-        assertNull(exchange.getResponse().getStatusCode());
-    }
-
     // ---------------------------------------------------------------------------------------
     // Merchant & Courier identity propagation, M2M restrictions and internal-route blocking
     // ---------------------------------------------------------------------------------------

@@ -189,7 +189,7 @@ function CourierHistoryContent() {
       case 'RETURNED_TO_SENDER':
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-300 whitespace-nowrap shrink-0">
-            <ShieldAlert className="w-3 h-3 text-slate-600 shrink-0" /> Returned to Sender
+            <ShieldAlert className="w-3 h-3 text-slate-600 shrink-0" /> Returning to Sender
           </span>
         );
       default:
@@ -290,11 +290,11 @@ function CourierHistoryContent() {
 
           <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-2xs min-w-0">
             <div className="flex items-center justify-between gap-1 text-slate-400 mb-1">
-              <span className="text-[10px] sm:text-[11px] uppercase font-bold tracking-wider truncate">Returned</span>
+              <span className="text-[10px] sm:text-[11px] uppercase font-bold tracking-wider truncate">Returning</span>
               <ShieldAlert className="w-4 h-4 text-slate-500 shrink-0" />
             </div>
             <p className="text-xl sm:text-2xl font-bold text-slate-700">{historyData?.returnedCount ?? 0}</p>
-            <p className="text-[10px] text-slate-400 mt-0.5">Sent back to sender</p>
+            <p className="text-[10px] text-slate-400 mt-0.5">Handed over at hub for return</p>
           </div>
         </div>
 
@@ -362,7 +362,7 @@ function CourierHistoryContent() {
                   : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
               }`}
             >
-              Returned ({historyData?.returnedCount ?? 0})
+              Returning ({historyData?.returnedCount ?? 0})
             </button>
           </div>
 
