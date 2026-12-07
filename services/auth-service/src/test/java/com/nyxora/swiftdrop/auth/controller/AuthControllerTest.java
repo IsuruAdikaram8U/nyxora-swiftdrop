@@ -103,6 +103,23 @@ class AuthControllerTest {
     }
 
     @Test
+    @DisplayName("POST /register/customer rejects >10 digit local phone number, digits-only name, and weak password with 400")
+    void registerCustomer_OverlongPhoneAndInvalidFields_Returns400() throws Exception {
+        CustomerRegisterRequest request = new CustomerRegisterRequest(
+                "123456", "kamal@swiftdrop.lk", "weakpassword", "077123456789"
+        );
+
+        mockMvc.perform(post("/api/v1/auth/register/customer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.title").value("Validation Failed"))
+                .andExpect(jsonPath("$.errors.fullName").exists())
+                .andExpect(jsonPath("$.errors.password").exists())
+                .andExpect(jsonPath("$.errors.phoneNumber").exists());
+    }
+
+    @Test
     @DisplayName("POST /login with valid payload returns HTTP 200 OK")
     void login_ValidPayload_Returns200() throws Exception {
         LoginRequest request = new LoginRequest("kamal@swiftdrop.lk", "ValidPassword123!");
