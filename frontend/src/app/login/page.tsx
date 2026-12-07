@@ -15,6 +15,7 @@ import {
   Truck,
   Store,
   User as UserIcon,
+  UserPlus,
   AlertCircle,
 } from 'lucide-react';
 import api from '@/lib/api';
@@ -422,15 +423,22 @@ function LoginForm() {
           </div>
         </div>
 
-        {/* Footer links */}
-        <div className="mt-6 space-y-2 text-center text-xs text-slate-500">
-          <div>
-            New to SwiftDrop?{' '}
-            <Link href="/register/merchant" className="font-semibold text-blue-600 hover:text-blue-500 underline">
-              Register your business
+        {/* Registration CTA Card & Public Tracking Link */}
+        <div className="mt-5 space-y-3">
+          <div className="bg-white px-5 py-4 rounded-2xl border border-slate-200/90 shadow-sm flex items-center justify-between gap-4">
+            <span className="text-sm font-medium text-slate-600">
+              New to SwiftDrop?
+            </span>
+            <Link
+              href="/register"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold text-blue-600 bg-blue-50/80 border border-blue-200 hover:bg-blue-600 hover:text-white hover:border-blue-600 shadow-2xs transition-all"
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>Register</span>
             </Link>
           </div>
-          <div>
+
+          <div className="text-center text-xs text-slate-500">
             Need to verify tracking without logging in?{' '}
             <Link href="/track" className="font-semibold text-blue-600 hover:text-blue-500 underline">
               Track Parcel Publicly
